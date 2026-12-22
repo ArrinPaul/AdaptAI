@@ -33,7 +33,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npx playwright-core install --with-deps --no-shell chromium
+      # The browser is kept between runs. The download sometimes hangs, so it gets three short tries.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('package-lock.json') }}
+      - run: for i in 1 2 3; do timeout 75 npx playwright-core install --no-shell chromium && exit 0; done; exit 1
       - run: npm run test:e2e
 
   analyze:

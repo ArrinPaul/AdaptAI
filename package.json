@@ -7,7 +7,7 @@
     "start": "node --env-file-if-exists=.env server/index.js",
     "check": "node scripts/check.js",
     "test": "node --test \"test/*.test.js\"",
-    "test:e2e": "node --test e2e/extension.e2e.js"
+    "test:e2e": "node --test --test-concurrency=1 \"e2e/*.e2e.js\""
   },
   "devDependencies": {
     "jsdom": "^31.3.0",

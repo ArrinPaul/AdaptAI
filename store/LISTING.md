@@ -22,7 +22,7 @@ For people with low vision, dyslexia, or trouble hitting small buttons, and anyo
 - PDFs as easy-to-read pages
 - Different settings for any site
 
-With a free account, an AI service can also rewrite difficult paragraphs in plain language, explain a word you select, and answer questions about the page, in 16 languages.
+With a free account for people aged 18 or over, an AI service can also rewrite difficult paragraphs in plain language, explain a word you select, and answer questions about the page, in 16 languages.
 
 AdaptAI has no ads and no tracking. Page text is sent only when you ask for an AI feature.
 
@@ -44,6 +44,9 @@ AdaptAI has no ads and no tracking. Page text is sent only when you ask for an A
 
 - [ ] The backend is hosted on https, and `DEFAULT_BACKEND` in `extension/background.js` points to it
 - [ ] `RESEND_API_KEY`, `MAIL_FROM`, `DAILY_PER_USER` and `DAILY_TOTAL` are set there, plus a spending limit with the AI provider
+- [ ] The Gemini project is a **paid** one, and Groq has zero data retention turned on (see SECURITY.md)
+- [ ] A contact email is in PRIVACY.md and TERMS.md
+- [ ] A lawyer has read PRIVACY.md and TERMS.md
 - [ ] Sign-up, plain language, Ask and Explain work with the real AI
 - [ ] Hindi and Tamil are checked by native speakers
 - [ ] At least five people with dyslexia or low vision have tried it (see USER_TESTING.md)

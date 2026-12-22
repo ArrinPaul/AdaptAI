@@ -40,6 +40,12 @@ function preview() {
 $('settings-form').addEventListener('input', preview);
 $('settings-form').addEventListener('change', async (e) => {
   if (e.target.id === 'language') return; // saves itself and reloads
+  if (e.target.id === 'ai-consent') {
+    if (e.target.checked) await chrome.storage.local.set({ aiConsent: { version: self.AdaptCore.AI_CONSENT_VERSION, date: new Date().toISOString() } });
+    else await chrome.storage.local.remove('aiConsent');
+    $('save-msg').textContent = t('Saved');
+    return;
+  }
   if (site) {
     const { siteSettings = {} } = await chrome.storage.local.get('siteSettings');
     await chrome.storage.local.set({ siteSettings: { ...siteSettings, [site]: read() } });
@@ -88,7 +94,7 @@ async function showAllSites() {
   showSites('own-block', 'own-list', Object.keys(siteSettings), 'Remove', (name) => { delete siteSettings[name]; return chrome.storage.local.set({ siteSettings }); });
 }
 
-Promise.all([chrome.storage.local.get(['userProfile', 'siteSettings', 'autoAdapt', 'backendUrl']), loadLanguage()]).then(([stored]) => {
+Promise.all([chrome.storage.local.get(['userProfile', 'siteSettings', 'autoAdapt', 'backendUrl', 'aiConsent']), loadLanguage()]).then(([stored]) => {
   $('ai-language').replaceChildren(new Option(t('Same as the page'), 'same'), ...Object.entries(self.AdaptCore.LANGUAGES).map(([code, [, name]]) => new Option(name, code)));
   fill(self.AdaptCore.profileFor(stored, site));
   applyToPage(stored.userProfile);
@@ -98,6 +104,7 @@ Promise.all([chrome.storage.local.get(['userProfile', 'siteSettings', 'autoAdapt
     $('site-note').textContent = t('These apply on this site only.');
     $('site-note').hidden = false;
   }
+  $('ai-consent').checked = stored.aiConsent?.version === self.AdaptCore.AI_CONSENT_VERSION;
   $('auto-adapt').checked = stored.autoAdapt !== false;
   $('backend-url').value = stored.backendUrl || '';
   showLanguages($('language'));

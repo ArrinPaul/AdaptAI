@@ -56,3 +56,10 @@ test('a failed rewrite leaves the text alone and tells the reader', async () => 
   assert.equal(d.getElementById('a').textContent, LONG);
   assert.match(d.getElementById('adaptai-widget-host').shadowRoot.getElementById('status').textContent, /not rewritten. Sign in/);
 });
+
+test('text from a page with a password form is never sent', async () => {
+  const { d, sent, toggle } = load(`<p id=a>${LONG}</p><input type=password>`, { reply: () => ({ ok: true, paragraphs: ['x'] }) });
+  toggle(); await tick();
+  assert.deepEqual(sent, []);
+  assert.equal(d.getElementById('a').textContent, LONG);
+});

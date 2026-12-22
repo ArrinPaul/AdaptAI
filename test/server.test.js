@@ -4,6 +4,7 @@ const { createApp } = require('../server/index.js');
 
 const gemini = (text) => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) });
 const groq = (text) => ({ ok: true, json: async () => ({ choices: [{ message: { content: text } }] }) });
+const OK = { adult: true, terms: require('../extension/lib/core.js').TERMS_VERSION };
 const REWRITE = { paragraphs: ['One.', 'Two.'] };
 const GOOD = '{"paragraphs":["1","2"]}';
 
@@ -20,7 +21,7 @@ async function start(t, fetchImpl = async () => gemini(GOOD), env = {}, usersFil
     });
     return { status: r.status, body: await r.json(), headers: r.headers };
   };
-  const signup = async (email = 'a@b.co') => (await call('/auth/signup', { email, password: 'password1' })).body.token;
+  const signup = async (email = 'a@b.co') => (await call('/auth/signup', { email, password: 'password1', ...OK })).body.token;
   return { call, signup };
 }
 
@@ -30,7 +31,7 @@ test('refuses to start with a missing, short or example TOKEN_SECRET', () => {
 
 test('sign-up and sign-in', async (t) => {
   const { call } = await start(t);
-  const status = async (url, email, password) => (await call(url, { email, password })).status;
+  const status = async (url, email, password) => (await call(url, { email, password, ...OK })).status;
   assert.equal(await status('/auth/signup', 'a@b.co', 'password1'), 200);
   assert.equal(await status('/auth/signup', 'A@B.co', 'password2'), 409, 'must not overwrite the account');
   assert.equal(await status('/auth/login', 'a@b.co', 'password1'), 200);
@@ -53,7 +54,7 @@ test('AI routes need a valid token', async (t) => {
   const { call, signup } = await start(t);
   assert.equal((await call('/ai/rewrite', REWRITE)).status, 401);
   const token = await signup();
-  const forged = `${Buffer.from('{"email":"a@b.co","exp":9e15}').toString('base64url')}.${token.split('.')[1]}`;
+  const forged = `${Buffer.from('{"id":"a@b.co","exp":9e15}').toString('base64url')}.${token.split('.')[1]}`;
   assert.equal((await call('/ai/rewrite', REWRITE, forged)).status, 401);
   assert.deepEqual((await call('/ai/rewrite', REWRITE, token)).body, { paragraphs: ['1', '2'] });
   assert.equal((await call('/ai/rewrite', { paragraphs: [] }, token)).status, 400);
@@ -159,4 +160,41 @@ test('a database from the previous version keeps its accounts', async (t) => {
   const { status, body } = await call('/auth/login', { email: 'a@b.co', password: 'password1' });
   assert.equal(status, 200);
   assert.equal(body.verified, true);
+});
+
+test('sign-up needs an adult who accepts the current terms', async (t) => {
+  const { call } = await start(t);
+  for (const extra of [{}, { ...OK, adult: false }, { ...OK, terms: 'old' }]) {
+    assert.equal((await call('/auth/signup', { email: 'a@b.co', password: 'password1', ...extra })).status, 400);
+  }
+});
+
+test('the database never holds an email address, and people can download what it does hold', async (t) => {
+  const file = require('node:path').join(require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'adaptai-')), 'u.db');
+  const { call, signup } = await start(t, undefined, {}, file);
+  const token = await signup('someone@example.com');
+  await call('/ai/rewrite', REWRITE, token);
+  assert.ok(!require('node:fs').readFileSync(file).includes('someone'));
+  assert.ok(!Buffer.from(token.split('.')[0], 'base64url').toString().includes('someone'));
+  assert.equal((await call('/auth/export', { email: 'someone@example.com', password: 'wrong-one' })).status, 401);
+  const { data } = (await call('/auth/export', { email: 'someone@example.com', password: 'password1' })).body;
+  assert.equal(data.termsAccepted, OK.terms);
+  assert.equal(data.aiRequestsPerDay[0].count, 1);
+});
+
+test('old records are removed on time', async (t) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const file = require('node:path').join(require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'adaptai-')), 'u.db');
+  const env = { TOKEN_SECRET: 'test-secret-1234567890' };
+  createApp({ env, usersFile: file }).emit('close');
+  const db = new DatabaseSync(file);
+  const ago = (days) => new Date(Date.now() - days * 864e5).toISOString();
+  const user = db.prepare('INSERT INTO users (id, salt, hash, created, verified) VALUES (?, 1, 1, ?, ?)');
+  user.run('old-unconfirmed', ago(8), 0); user.run('new-unconfirmed', ago(6), 0); user.run('old-confirmed', ago(900), 1);
+  const use = db.prepare('INSERT INTO usage VALUES (?, 1, 1)');
+  use.run(ago(400).slice(0, 10)); use.run(ago(300).slice(0, 10));
+  createApp({ env, usersFile: file }).emit('close');
+  assert.deepEqual(db.prepare('SELECT id FROM users ORDER BY id').all().map((r) => r.id), ['new-unconfirmed', 'old-confirmed']);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM usage').get().n, 1);
+  db.close();
 });

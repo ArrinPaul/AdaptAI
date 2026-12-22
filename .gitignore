@@ -20,3 +20,4 @@ Thumbs.db
 extension/env.js
 server/users.db*
 extension/env.js
+server/.local-secret

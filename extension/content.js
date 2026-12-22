@@ -368,6 +368,7 @@ function ensureDyslexicFont(enable) {
  */
 function applyCssTransformations(cssUpdates) {
   if (!cssUpdates) return;
+  cssUpdates = self.AdaptCore.sanitizeCssUpdates(cssUpdates);
   const root = document.documentElement;
   root.setAttribute('data-adaptai-transformed', 'true');
 

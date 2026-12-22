@@ -52,10 +52,14 @@ AI is optional. If you turn on plain language, difficult paragraphs are rewritte
 | **Automatic** | Your settings apply to every site as it opens. Turn it off everywhere, or for one site from the toolbar menu. Never sends page text |
 | **Setup** | Five short steps with a preview. A click test suggests larger buttons if small targets are slow or hard for you to hit |
 | **Settings page** | Change every setting at any time, with a live preview |
-| **Seeing** | High contrast, text up to 2×, line spacing |
-| **Reading** | OpenDyslexic letters, and plain-language rewriting of up to 15 paragraphs or list items |
+| **Seeing** | Text up to 2×, line spacing, and seven colour themes from cream to high contrast |
+| **Reading** | OpenDyslexic letters, plain-language rewriting, and a meaning for any word you select |
 | **Clicking** | Buttons at least 44 px tall, and more space around menu links |
-| **Listening** | Reads your selection or the page aloud, with pause, resume and speed |
+| **Listening** | Reads your selection or the page aloud and highlights each word |
+| **Focus** | Hides menus and adverts, and dims everything except one paragraph |
+| **PDFs** | Shows the text of a PDF as a normal page, so all of this works on it |
+| **Per site** | Any site can have its own settings, or be left as it is |
+| **Languages** | The app in English, Hindi and Tamil. AI can write in 16 languages |
 | **Assistant** | Answers questions about the page or the text you selected |
 | **Restore** | Puts the page back exactly as it was, at once |
 | **Shortcuts** | `Alt+A` adapts or restores. `Ctrl+Shift+U` opens the assistant (`Option+A` and `Command+Shift+U` on Mac). Change them at `chrome://extensions/shortcuts` |
@@ -79,9 +83,11 @@ Then create an account from the AdaptAI toolbar menu. To use a backend on anothe
 
 ### Hosting the backend
 
-- It is one process with a SQLite file. Set `USERS_FILE` to a path that survives restarts.
-- Put it behind https. Set `HOST=0.0.0.0` if your host needs it, and `TRUST_PROXY=1` if a proxy sits in front, so sign-in limits apply per visitor.
-- Anyone who can reach it can create an account and use your AI quota, up to 30 requests a minute each. Set a spending limit with your AI provider.
+The `Dockerfile` runs it on any container host. Give it a volume at `/data`, https, and the settings from `.env.example`. Then set `DEFAULT_BACKEND` in `extension/background.js` to its address.
+
+- **Cost:** `DAILY_PER_USER` and `DAILY_TOTAL` cap AI requests per day. Also set a spending limit with your AI provider.
+- **Email:** set `RESEND_API_KEY` and `MAIL_FROM` so people confirm their address and can reset a password. Without them, codes are only printed to the log, and anyone can sign up with any address.
+- **One process:** accounts are in one SQLite file and short-term limits in memory. Move both before running more than one copy.
 
 ## How it works
 
@@ -115,6 +121,7 @@ More detail is in [METHODOLOGY.md](./METHODOLOGY.md).
 | Extension | Manifest V3, plain JavaScript, HTML and CSS, no build step |
 | Backend | Node with no dependencies: built-in HTTP server, SQLite and scrypt |
 | AI | Gemini (`GEMINI_MODEL`, default `gemini-2.5-flash`), Groq (`GROQ_MODEL`, default `llama-3.3-70b-versatile`) |
+| PDFs | [pdf.js](https://mozilla.github.io/pdf.js/) 6.5.438, bundled under the Apache 2.0 licence |
 | Fonts | [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/) and [OpenDyslexic](https://opendyslexic.org/), bundled under the SIL Open Font License |
 | Tests | Node test runner, jsdom, Playwright |
 
@@ -128,8 +135,12 @@ extension/
   background.js    Shortcuts, sign-in, calls to the backend
   ui/ui.css        Colours, type and controls for all AdaptAI pages
   popup/  onboarding/  profile/
+  pdf/             PDF reader
+  lib/strings.js   Translations
+  vendor/          pdf.js
 server/index.js    Accounts, limits and AI calls
-index.html         Landing page
+index.html         Landing page, with privacy.html
+store/             Chrome Web Store text and pictures
 test/              Unit and server tests
 e2e/               The real extension in a real browser
 ```
@@ -154,9 +165,9 @@ Every pull request runs all of these plus CodeQL. `main` accepts a change only w
 
 - Rewrites have not been tested with readers. An AI can also get facts wrong, so use Restore to check anything important.
 - Rewriting covers the first 15 suitable paragraphs. Links stay when their words survive the rewrite, and the rest return on Restore.
-- There is no password reset or email verification yet. Both need an email service.
-- Rate limits are kept in memory, so run one backend process.
-- The extension has no icons yet, which the Chrome Web Store requires.
+- Hindi and Tamil were translated by AI and need a check by native speakers.
+- PDFs lose their pictures, tables and columns can come out in the wrong order, and scans have no text to show.
+- Some voices, mostly online ones, do not report words, so only the paragraph is highlighted.
 
 ## Troubleshooting
 

@@ -1,28 +1,43 @@
 // Service worker: shortcuts, accounts, and calls to the AdaptAI backend, which holds the AI keys.
 const DEFAULT_BACKEND = 'http://localhost:8787';
 
-chrome.runtime.onInstalled.addListener(({ reason }) => {
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason === 'install') chrome.tabs.create({ url: 'onboarding/onboarding.html' });
+  // Tabs that are already open have no working copy of AdaptAI after an install or update.
+  for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
+    if (!tab.discarded) addToTab(tab.id).catch(() => {}); // some sites, like the Web Store, are off limits
+  }
 });
 
 // ---- Talking to a tab ----
-// Tabs that were open before the extension loaded have no content script yet, so add it on first use.
+async function addToTab(tabId) {
+  await chrome.scripting.insertCSS({ target: { tabId }, files: ['styles.css'] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['lib/core.js', 'content.js'] });
+}
 async function sendToTab(tabId, message) {
   try {
     return await chrome.tabs.sendMessage(tabId, message);
   } catch {
-    await chrome.scripting.insertCSS({ target: { tabId }, files: ['styles.css'] });
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['lib/core.js', 'content.js'] });
+    await addToTab(tabId);
     return chrome.tabs.sendMessage(tabId, message);
   }
 }
 
-chrome.commands.onCommand.addListener(async (command, tab) => {
+// A shortcut must never seem to do nothing, so the toolbar icon says why. The badge clears on the next page.
+function explain(tabId, text, title) {
+  chrome.action.setBadgeBackgroundColor({ tabId, color: '#ffe16b' });
+  chrome.action.setBadgeText({ tabId, text });
+  chrome.action.setTitle({ tabId, title });
+}
+async function runCommand(command, tab) {
   const action = { trigger_adaptation: 'toggle_adapt', activate_ai_assistant: 'toggle_assistant' }[command];
+  if (!action || !tab?.id) return;
   const { extensionEnabled } = await chrome.storage.local.get('extensionEnabled');
-  if (!action || !tab?.id || extensionEnabled === false) return;
-  sendToTab(tab.id, { action }).catch((e) => console.warn('[AdaptAI] This page cannot be changed:', e.message));
-});
+  if (extensionEnabled === false) { explain(tab.id, 'Off', 'AdaptAI is off. Click to turn it on'); return; }
+  try { await sendToTab(tab.id, { action }); }
+  catch { explain(tab.id, '!', 'The browser does not let extensions change this page'); }
+}
+chrome.commands.onCommand.addListener(runCommand);
 
 // ---- Backend ----
 async function callBackend(path, body, token) {

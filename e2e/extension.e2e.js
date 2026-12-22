@@ -87,28 +87,88 @@ test.before(async () => {
 });
 test.after(async () => { await ctx?.close(); site?.close(); api?.close(); api?.closeAllConnections?.(); });
 
-test('onboarding: choices and a slow motor test are saved, then it lands on a page that exists', async () => {
+test('shortcuts: the browser accepted both, and pages that cannot change say so', async () => {
+  const keys = Object.fromEntries((await sw.evaluate(() => chrome.commands.getAll())).map((c) => [c.name, c.shortcut]));
+  assert.equal(keys.trigger_adaptation, 'Alt+A');
+  assert.equal(keys.activate_ai_assistant, 'Ctrl+Shift+U');
+
+  await setStore({ userProfile: profile({ visual: { highContrast: true } }), autoAdapt: false });
+  const page = await open();
+  const press = (command) => sw.evaluate(async (c) => { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); await runCommand(c, t); return chrome.action.getBadgeText({ tabId: t.id }); }, command);
+  await page.bringToFront();
+  await press('trigger_adaptation'); await adapted(page);
+  await press('trigger_adaptation'); await adapted(page, false);
+  await setStore({ extensionEnabled: false });
+  assert.equal(await press('trigger_adaptation'), 'Off', 'the icon must say why nothing happened');
+  await setStore({ extensionEnabled: true });
+  await page.goto('chrome://version');
+  assert.equal(await press('trigger_adaptation'), '!');
+  await page.close();
+});
+
+test('setup: answers survive a reload, are saved, and running it again keeps them', async () => {
+  await sw.evaluate(() => chrome.storage.local.remove(['userProfile', 'autoAdapt']));
   const page = await open(`chrome-extension://${id}/onboarding/onboarding.html`);
-  await shot(page, 'onboarding-1');
+  const next = () => page.locator('.step:not([hidden]) .btn-main').click();
+  await shot(page, 'setup-1');
   await page.locator('label', { has: page.locator('[value=scaled_text]') }).click();
-  await page.click('#btn-next-2');
+  await next();
   await page.locator('label', { has: page.locator('[value=simplified]') }).click();
-  await shot(page, 'onboarding-2');
-  await page.click('#btn-next-3');
-  for (let i = 0; i < 3; i++) { await page.waitForTimeout(1300); await page.click('#motor-target-btn', { force: true }); }
-  await shot(page, 'onboarding-3');
-  await page.click('#btn-calc-persona');
-  await shot(page, 'onboarding-4');
-  await page.click('#profile-form button[type=submit]');
-  await page.waitForURL(/profile\.html/, { timeout: 5000 });
-  const { userProfile } = await getStore('userProfile');
-  assert.equal(userProfile.visual.fontScale, 1.5);
-  assert.equal(userProfile.cognitive.simplifyText, true);
-  assert.equal(userProfile.motor.targetExpansion, true, 'slow clicks should turn on larger targets');
+  await page.reload();
+  assert.equal(await page.locator('#step-2 [value=simplified]').isChecked(), true);
+  await shot(page, 'setup-2');
+  await next();
+  for (let i = 0; i < 3; i++) { await page.waitForTimeout(1250); await page.click('#motor-target-btn', { force: true }); }
+  await next();
+  await shot(page, 'setup-4');
+  assert.equal(await page.locator('[name=targets]').isChecked(), true, 'slow clicks suggest larger buttons');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#sample p')).fontSize), '24px', 'the preview shows the choices');
+  await page.goBack(); assert.equal(await page.locator('#step-3').isVisible(), true, 'the browser Back button works');
+  await page.goForward();
+  await next();
+  await page.locator('#step-5').waitFor();
+  await page.locator('#account #auth-signup').waitFor(); // offered because plain language was chosen
+  await page.getByText('Alt+A').waitFor();
+  await shot(page, 'setup-5');
+  const s = await getStore(['userProfile', 'autoAdapt']);
+  assert.deepEqual([s.userProfile.visual.fontScale, s.userProfile.cognitive.simplifyText, s.userProfile.motor.targetExpansion, s.autoAdapt], [1.5, true, true, true]);
+
+  await page.goto(`chrome-extension://${id}/profile/profile.html`);
   await page.locator('#font-scale').fill('2');
   await page.getByText('Saved', { exact: true }).waitFor();
-  assert.equal((await getStore('userProfile')).userProfile.visual.fontScale, 2, 'settings must be editable');
-  await shot(page, 'profile');
+  await shot(page, 'settings');
+  await page.goto(`chrome-extension://${id}/onboarding/onboarding.html`);
+  assert.equal(await page.locator('[value=scaled_text]').isChecked(), true);
+  await page.goto(`chrome-extension://${id}/onboarding/onboarding.html#4`); await page.reload();
+  await next(); await page.locator('#step-5').waitFor();
+  assert.equal((await getStore('userProfile')).userProfile.visual.fontScale, 2, 'fine-tuned size is kept');
+  await page.close();
+});
+
+test('automatic: styles every site at once, never sends text, respects Restore and per-site off', async () => {
+  await setStore({ userProfile: profile({ visual: { highContrast: true, fontScale: 1.5 }, cognitive: { simplifyText: true } }), autoAdapt: true, skipSites: [] });
+  const before = aiCalls;
+  const page = await open(); await adapted(page);
+  await page.locator('#adapt-btn', { hasText: 'Restore' }).waitFor();
+  assert.ok((await worstContrast(page)).ratio >= 7);
+  await page.waitForTimeout(200);
+  assert.equal(aiCalls, before, 'automatic adapting must not call the AI');
+  assert.equal(await page.locator('#plain-btn').isVisible(), true);
+  await shot(page, 'auto');
+
+  // A menu that turns white when its class changes must not become unreadable.
+  await page.evaluate(() => { document.head.insertAdjacentHTML('beforeend', '<style>.open{background:#fff}</style>'); document.getElementById('plain').className = 'open'; });
+  await page.waitForTimeout(350);
+  assert.ok((await worstContrast(page)).ratio >= 7);
+
+  await page.locator('#adapt-btn').click(); await adapted(page, false);
+  await setStore({ userProfile: profile({ visual: { fontScale: 1.2 } }) });
+  await page.waitForTimeout(150); await adapted(page, false); // Restore holds while settings change elsewhere
+
+  await setStore({ skipSites: ['127.0.0.1'] });
+  await page.reload(); await page.locator('#adapt-btn', { hasText: 'Adapt' }).waitFor(); await adapted(page, false);
+  await setStore({ skipSites: [] }); await adapted(page); // turned back on: no reload needed
+  await setStore({ autoAdapt: false }); await adapted(page, false);
   await page.close();
 });
 
@@ -199,7 +259,7 @@ test('assistant answers from the page and does not restyle it', async () => {
 
 test('popup explains when the browser blocks changes to a page', async () => {
   const popup = await open(`chrome-extension://${id}/popup/popup.html`);
-  await popup.click('#trigger-adapt'); // the active tab is this extension page, which cannot be changed
+  // the active tab is this extension page, which cannot be changed
   await popup.getByText('does not let extensions change this page').waitFor();
   await popup.close();
 });
@@ -223,4 +283,24 @@ test('switching the extension off removes the toolbar and restores the page', as
   await setStore({ extensionEnabled: true });
   await page.locator('#adaptai-widget-host').waitFor({ state: 'attached', timeout: 5000 });
   await page.close();
+});
+
+test('tabs that were open before AdaptAI was installed or updated get a working copy', async () => {
+  const late = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), 'adaptai-')), {
+    channel: 'chromium', headless: true, args: ['--enable-unsafe-extension-debugging'], ignoreDefaultArgs: ['--disable-extensions'],
+  });
+  try {
+    const page = late.pages()[0] || await late.newPage();
+    await page.goto(base);
+    assert.equal(await page.locator('#adapt-btn').count(), 0);
+    const cdp = await late.browser().newBrowserCDPSession();
+    for (const step of ['install', 'update']) {
+      await page.evaluate(() => document.getElementById('adaptai-widget-host')?.setAttribute('data-old', ''));
+      await cdp.send('Extensions.loadUnpacked', { path: EXT });
+      await page.locator('#adaptai-widget-host:not([data-old]) #adapt-btn').waitFor({ timeout: 5000 });
+      assert.equal(await page.locator('#adapt-btn').count(), 1, step);
+      await page.locator('#adapt-btn').click(); await adapted(page);
+      await page.locator('#adapt-btn').click(); await adapted(page, false);
+    }
+  } finally { await late.close(); }
 });

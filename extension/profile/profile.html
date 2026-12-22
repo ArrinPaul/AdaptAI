@@ -8,7 +8,8 @@
   <style>
     .page { max-width: 1040px; margin: 0 auto; padding: 48px 24px; }
     header { display: flex; align-items: center; justify-content: space-between; }
-    #welcome { margin-top: 32px; padding: 16px 20px; border-radius: 12px; background: var(--mark); color: var(--on-mark); }
+    #skip-list { padding: 0; list-style: none; }
+    #shortcuts { max-width: 480px; }
     .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; margin-top: 40px; align-items: start; }
     h1 { font-size: 32px; }
     h2 { font-size: 20px; margin: 32px 0 4px; }
@@ -32,10 +33,10 @@
 <body>
   <div class="page">
     <header><span class="wordmark">Adapt<span>AI</span></span><a href="../onboarding/onboarding.html">Run setup again</a></header>
-    <p id="welcome" hidden>You are set up. Open any article and press Adapt in the corner, or Ctrl+Shift+A.</p>
     <main class="cols">
       <form id="settings-form">
         <h1>Settings</h1>
+        <label class="set"><span>Adapt every site automatically<small>Plain language still waits for you to ask</small></span><input type="checkbox" class="switch" role="switch" id="auto-adapt"></label>
         <h2>Seeing</h2>
         <label class="set"><span>High contrast<small>Light text on a near-black page</small></span><input type="checkbox" class="switch" role="switch" id="high-contrast"></label>
         <label class="set"><span>Text size <output id="font-scale-out"></output></span><input type="range" id="font-scale" min="1" max="2" step="0.1"></label>
@@ -56,6 +57,9 @@
         <p class="msg" id="save-msg" role="status"></p>
       </div>
     </main>
+    <section id="skip-block" hidden><h2>Sites left as they are</h2><ul id="skip-list"></ul></section>
+    <h2>Keyboard shortcuts</h2>
+    <div id="shortcuts"></div>
     <details>
       <summary>Server address</summary>
       <form id="server-form">
@@ -66,6 +70,7 @@
     </details>
   </div>
   <script src="../lib/core.js"></script>
+  <script src="../ui/shared.js"></script>
   <script src="profile.js"></script>
 </body>
 </html>

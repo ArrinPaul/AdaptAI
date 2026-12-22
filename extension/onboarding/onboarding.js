@@ -1,40 +1,74 @@
-const $ = (id) => document.getElementById(id);
+// The step lives in the address (#1 to #5), so the browser's Back button and a reload both work.
+// Answers are kept in sessionStorage until they are saved.
 const SLOW_MS = 1200; // average time per click, or any two misses, that suggests larger targets
+const form = $('profile-form');
+let saved = {}; // what is already stored, when setup is run again
 
-function showStep(n) {
+const currentStep = () => { const n = Number(location.hash.slice(1)); return n >= 1 && n <= 5 ? n : 1; };
+
+function showStep() {
+  const n = currentStep();
   document.querySelectorAll('.step').forEach((el) => { el.hidden = el.id !== `step-${n}`; });
-  $('progress').textContent = `Step ${n} of 4`;
-  $(`step-${n}`).querySelector('h1').focus(); // so screen readers announce the new step
+  document.querySelectorAll('#steps li').forEach((li, i) => {
+    li.className = i + 1 < n ? 'done' : '';
+    if (i + 1 === n) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+  });
+  scrollTo(0, 0);
+  $(`step-${n}`).querySelector('h1').focus({ preventScroll: true }); // so screen readers announce the new step
   if (n === 3) startMotorTest();
-  if (n === 4) renderResult();
+  if (n === 4) showSample($('sample'), readProfile());
+  if (n === 5) showReady();
 }
 
+// ---- Answers ----
+const readAnswers = () => {
+  const data = new FormData(form);
+  return { visual: data.get('visual'), cognitive: data.getAll('cognitive'), targets: data.has('targets'), auto: data.has('auto') };
+};
+function fillAnswers(a) {
+  form.elements.visual.value = a.visual;
+  form.querySelectorAll('[name=cognitive]').forEach((el) => { el.checked = a.cognitive.includes(el.value); });
+  form.elements.targets.checked = a.targets;
+  form.elements.auto.checked = a.auto;
+}
+function answersFrom({ userProfile, autoAdapt }) {
+  const p = self.AdaptCore.normalizeProfile(userProfile);
+  const larger = p.visual.fontScale > 1;
+  return {
+    visual: larger && p.visual.highContrast ? 'both' : larger ? 'scaled_text' : p.visual.highContrast ? 'high_contrast' : 'standard',
+    cognitive: [p.cognitive.dyslexicFont && 'dyslexic', p.visual.lineHeight && 'spacing', p.cognitive.simplifyText && 'simplified'].filter(Boolean),
+    targets: p.motor.targetExpansion,
+    auto: autoAdapt !== false,
+  };
+}
 function readProfile() {
-  const form = new FormData($('profile-form'));
-  const visual = form.get('visual');
-  const cognitive = form.getAll('cognitive');
+  const a = readAnswers();
+  const before = self.AdaptCore.normalizeProfile(saved.userProfile || {});
+  const larger = a.visual === 'scaled_text' || a.visual === 'both';
   return {
     visual: {
-      highContrast: visual === 'high_contrast' || visual === 'both',
-      fontScale: visual === 'scaled_text' || visual === 'both' ? 1.5 : 1,
-      lineHeight: cognitive.includes('spacing') ? 1.8 : null,
+      highContrast: a.visual === 'high_contrast' || a.visual === 'both',
+      // Running setup again keeps sizes that were fine-tuned on the settings page.
+      fontScale: larger ? (before.visual.fontScale > 1 ? before.visual.fontScale : 1.5) : 1,
+      lineHeight: a.cognitive.includes('spacing') ? before.visual.lineHeight ?? 1.8 : null,
     },
-    cognitive: { dyslexicFont: cognitive.includes('dyslexic'), simplifyText: cognitive.includes('simplified') },
-    motor: { targetExpansion: $('targets').checked },
-    audio: { speechRate: 1 },
+    cognitive: { dyslexicFont: a.cognitive.includes('dyslexic'), simplifyText: a.cognitive.includes('simplified') },
+    motor: { targetExpansion: a.targets },
+    audio: before.audio,
   };
 }
 
-function renderResult() {
-  const profile = readProfile();
-  profile.motor.targetExpansion = false; // shown by its own checkbox
-  const labels = self.AdaptCore.describeProfile(profile);
-  $('result').replaceChildren(...(labels.length ? labels : ['Pages keep their normal look']).map((text) => {
-    const li = document.createElement('li');
-    li.textContent = text;
-    return li;
-  }));
-}
+form.addEventListener('change', () => {
+  sessionStorage.setItem('setup', JSON.stringify(readAnswers()));
+  showSample($('sample'), readProfile());
+});
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (currentStep() !== 4) { location.hash = currentStep() + 1; return; } // Enter in an earlier step
+  await chrome.storage.local.set({ userProfile: readProfile(), autoAdapt: readAnswers().auto, extensionEnabled: true });
+  sessionStorage.removeItem('setup');
+  location.hash = 5;
+});
 
 // ---- Click test: three hits, timed, counting misses ----
 let clicks, misses, startedAt;
@@ -43,7 +77,8 @@ function startMotorTest() {
   misses = 0;
   startedAt = performance.now();
   $('motor-target-btn').disabled = false;
-  $('btn-calc-persona').textContent = 'Skip';
+  $('motor-next').textContent = 'Skip';
+  $('motor-hint').textContent = 'It moves after each click. If small targets are hard to hit, AdaptAI will suggest larger buttons.';
 }
 $('motor-area').addEventListener('click', (e) => {
   if (clicks >= 3) return;
@@ -56,22 +91,34 @@ $('motor-area').addEventListener('click', (e) => {
     return;
   }
   const slow = (performance.now() - startedAt) / 3 > SLOW_MS || misses >= 2;
-  $('targets').checked = slow;
-  $('targets-why').textContent = slow
-    ? 'Turned on, because the small dot took a while to hit.'
-    : 'Left off, because you hit the small dot easily.';
+  form.elements.targets.checked = slow;
+  form.dispatchEvent(new Event('change'));
+  $('targets-why').textContent = slow ? 'Turned on, because the small dot took a while to hit.' : 'Left off, because you hit the small dot easily.';
   $('motor-hint').textContent = 'Done';
   e.target.disabled = true;
-  $('btn-calc-persona').textContent = 'Next';
+  $('motor-next').textContent = 'Next';
+  $('motor-next').focus();
 });
 
-$('btn-next-2').addEventListener('click', () => showStep(2));
-$('btn-next-3').addEventListener('click', () => showStep(3));
-$('btn-calc-persona').addEventListener('click', () => showStep(4));
-document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => showStep(Number(b.dataset.back))));
+// ---- Ready ----
+async function showReady() {
+  const { userProfile, autoAdapt } = await chrome.storage.local.get(['userProfile', 'autoAdapt']);
+  if (!userProfile) { location.hash = 1; return; } // opened directly, before finishing
+  $('ready-hint').textContent = autoAdapt !== false
+    ? 'Your settings now apply to every site you open. The toolbar in the corner of each page can restore it.'
+    : 'Press Adapt in the corner of any page to use your settings.';
+  $('account-block').hidden = !self.AdaptCore.normalizeProfile(userProfile).cognitive.simplifyText;
+}
 
-$('profile-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  await chrome.storage.local.set({ userProfile: readProfile(), extensionEnabled: true });
-  location.href = '../profile/profile.html?welcome';
+document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
+window.addEventListener('hashchange', showStep);
+
+chrome.storage.local.get(['userProfile', 'autoAdapt']).then((stored) => {
+  saved = stored;
+  const draft = sessionStorage.getItem('setup');
+  if (draft) fillAnswers(JSON.parse(draft));
+  else if (stored.userProfile) fillAnswers(answersFrom(stored));
+  showAccount($('account'));
+  showShortcuts($('shortcuts'));
+  showStep();
 });

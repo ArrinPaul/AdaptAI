@@ -35,7 +35,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .wordmark { font-weight: 700; font-size: 18px; color: var(--ink); text-decoration: none; }
 .wordmark span { background: var(--mark); color: var(--on-mark); padding: 0 4px; margin-left: 1px; border-radius: 2px; }
 
-.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border: 1px solid var(--edge); border-radius: 8px; background: transparent; color: var(--ink); text-decoration: none; cursor: pointer; transition: background-color .12s ease-out; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border: 1px solid var(--edge); border-radius: 8px; background: transparent; color: var(--ink); text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color .12s ease-out; }
 .btn:hover { background: var(--raised); }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn-main { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
@@ -64,3 +64,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .sample.targets button { min-height: 44px; min-width: 44px; padding: 0 20px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+
+/* Account form and shortcut list, built by shared.js */
+.line, .shortcut { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#auth-form { display: grid; gap: 12px; margin-top: 12px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pair .btn, .small { padding: 0 12px; }
+.small { min-height: 36px; font-size: 15px; }
+#auth-who { min-width: 0; overflow-wrap: anywhere; }
+#auth-msg:not(:empty) { margin-top: 8px; }
+.shortcut { padding: 6px 0; }
+.shortcut span { color: var(--ink-2); }
+kbd { padding: 2px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); color: var(--ink); font: inherit; font-size: 15px; white-space: nowrap; }
+.link { padding: 4px 0; border: 0; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }

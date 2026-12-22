@@ -14,7 +14,7 @@ function load(html, { reply, profile = { cognitive: { simplifyText: true } } } =
   const sent = [];
   const listeners = [];
   w.chrome = {
-    runtime: { sendMessage: async (m) => { sent.push(m); return reply(m); }, onMessage: { addListener: (f) => listeners.push(f) } },
+    runtime: { id: 'x', sendMessage: async (m) => { sent.push(m); return reply(m); }, onMessage: { addListener: (f) => listeners.push(f) } },
     storage: { local: { get: async () => ({ userProfile: profile }) }, onChanged: { addListener() {} } },
   };
   w.eval(read('lib/core.js'));

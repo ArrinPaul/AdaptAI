@@ -39,6 +39,11 @@
     ].filter(Boolean);
   }
 
+  // Automatic adapting starts once setup is done, and can be turned off everywhere or for one site.
+  function shouldAutoAdapt({ extensionEnabled, autoAdapt, skipSites, userProfile }, hostname) {
+    return extensionEnabled !== false && autoAdapt !== false && Boolean(userProfile) && !(skipSites || []).includes(hostname);
+  }
+
   // Page text is untrusted: cap it, and strip the fence tags so it cannot close the fence.
   function capText(t, max = MAX_TEXT) {
     let s = String(t ?? '').slice(0, max);
@@ -91,5 +96,5 @@ ${UNTRUSTED}`,
     };
   }
 
-  return { MAX_PARAGRAPHS, MAX_TEXT, normalizeProfile, describeProfile, capText, fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt };
+  return { MAX_PARAGRAPHS, MAX_TEXT, normalizeProfile, describeProfile, shouldAutoAdapt, capText, fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt };
 });

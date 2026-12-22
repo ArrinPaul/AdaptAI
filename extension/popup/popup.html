@@ -6,56 +6,41 @@
   <link rel="stylesheet" href="../ui/ui.css">
   <style>
     body { width: 344px; padding: 16px; background: var(--surface); }
-    header, .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    header label { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink-2); cursor: pointer; }
-    #trigger-adapt { width: 100%; margin-top: 16px; }
+    header label, .site { font-size: 15px; color: var(--ink-2); cursor: pointer; }
+    header label { display: flex; align-items: center; gap: 8px; }
+    #trigger-adapt, #finish-setup { width: 100%; margin-top: 16px; }
     #page-msg:not(:empty) { margin-top: 8px; }
+    .site { margin-top: 12px; }
+    .site span { overflow-wrap: anywhere; }
     section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
     h2 { font-size: 16px; }
     ul { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin-top: 8px; list-style: none; color: var(--ink-2); }
-    form { display: grid; gap: 12px; margin-top: 12px; }
-    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .pair .btn, .small { padding: 0 12px; }
-    .small { min-height: 36px; font-size: 15px; }
-    #auth-who { overflow: hidden; text-overflow: ellipsis; }
-    #auth-msg:not(:empty) { margin-top: 8px; }
   </style>
 </head>
 <body>
-  <header>
+  <header class="line">
     <span class="wordmark">Adapt<span>AI</span></span>
     <label><span id="status-text">On</span><input type="checkbox" class="switch" id="master-toggle" role="switch" aria-label="AdaptAI on every page" checked></label>
   </header>
 
+  <a class="btn btn-main" id="finish-setup" href="../onboarding/onboarding.html" target="_blank" hidden>Finish setting up</a>
   <button class="btn btn-main" id="trigger-adapt">Adapt this page</button>
-  <p class="msg error" id="page-msg" role="alert"></p>
+  <p class="msg" id="page-msg" role="status"></p>
+  <label class="site line" id="site-row" hidden><span id="site-label"></span><input type="checkbox" class="switch" role="switch" id="site-auto"></label>
 
   <section>
     <div class="line"><h2>Your settings</h2><a href="../profile/profile.html" target="_blank" id="link-profile">Change</a></div>
     <ul id="settings-list"></ul>
   </section>
-
+  <section id="shortcuts"></section>
   <section>
-    <div id="auth-signed-out">
-      <h2>Account</h2>
-      <p class="msg">Plain-language rewriting and questions need an account. Everything else works without one.</p>
-      <form id="auth-form">
-        <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" required></label>
-        <label class="field"><span>Password, 8 or more characters</span><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required></label>
-        <div class="pair">
-          <button class="btn" id="auth-login">Sign in</button>
-          <button class="btn" id="auth-signup">Create account</button>
-        </div>
-      </form>
-    </div>
-    <div id="auth-signed-in" class="line" hidden>
-      <span class="msg" id="auth-who"></span>
-      <button type="button" class="btn small" id="auth-logout">Sign out</button>
-    </div>
-    <p class="msg" id="auth-msg" role="status"></p>
+    <h2>Account</h2>
+    <p class="msg">Only needed for plain language and asking questions.</p>
+    <div id="account"></div>
   </section>
 
   <script src="../lib/core.js"></script>
+  <script src="../ui/shared.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

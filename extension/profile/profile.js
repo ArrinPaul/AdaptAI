@@ -1,5 +1,4 @@
 // Settings page: every change saves at once and shows in the preview.
-const $ = (id) => document.getElementById(id);
 const PAGE_LINES = 1.2; // the lowest slider step means "keep the page's own spacing"
 
 function fill(profile) {
@@ -28,17 +27,12 @@ function preview() {
   $('font-scale-out').textContent = `${p.visual.fontScale}×`;
   $('line-height-out').textContent = p.visual.lineHeight ? `${p.visual.lineHeight}` : 'as on the page';
   $('speech-rate-out').textContent = `${p.audio.speechRate}×`;
-  const s = $('sample');
-  s.classList.toggle('contrast', p.visual.highContrast);
-  s.classList.toggle('dyslexic', p.cognitive.dyslexicFont);
-  s.classList.toggle('targets', p.motor.targetExpansion);
-  s.style.setProperty('--s', p.visual.fontScale);
-  s.style.setProperty('--l', p.visual.lineHeight ?? 1.4);
+  showSample($('sample'), p);
 }
 
 $('settings-form').addEventListener('input', preview);
 $('settings-form').addEventListener('change', async () => {
-  await chrome.storage.local.set({ userProfile: read() });
+  await chrome.storage.local.set({ userProfile: read(), autoAdapt: $('auto-adapt').checked });
   $('save-msg').textContent = 'Saved';
 });
 $('settings-form').addEventListener('submit', (e) => e.preventDefault());
@@ -57,9 +51,33 @@ $('server-form').addEventListener('submit', async (e) => {
   say('Saved. Sign in again from the AdaptAI menu');
 });
 
-chrome.storage.local.get(['userProfile', 'backendUrl']).then(({ userProfile, backendUrl }) => {
-  fill(userProfile);
-  $('backend-url').value = backendUrl || '';
-  $('welcome').hidden = !location.search.includes('welcome');
+// ---- Sites the reader turned off in the popup ----
+function showSkipped(sites) {
+  $('skip-block').hidden = !sites.length;
+  $('skip-list').replaceChildren(...sites.map((site) => {
+    const li = document.createElement('li');
+    li.className = 'set';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn small';
+    button.textContent = 'Adapt again';
+    button.setAttribute('aria-label', `Adapt ${site} again`);
+    button.addEventListener('click', async () => {
+      const { skipSites = [] } = await chrome.storage.local.get('skipSites');
+      const left = skipSites.filter((x) => x !== site);
+      await chrome.storage.local.set({ skipSites: left });
+      showSkipped(left);
+    });
+    li.append(site, button);
+    return li;
+  }));
+}
+
+chrome.storage.local.get(['userProfile', 'autoAdapt', 'skipSites', 'backendUrl']).then((stored) => {
+  fill(stored.userProfile);
+  $('auto-adapt').checked = stored.autoAdapt !== false;
+  $('backend-url').value = stored.backendUrl || '';
+  showSkipped(stored.skipSites || []);
+  showShortcuts($('shortcuts'));
   preview();
 });

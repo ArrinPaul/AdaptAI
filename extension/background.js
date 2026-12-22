@@ -4,18 +4,19 @@
 import './env.js';
 import './lib/core.js';
 
-const { buildSystemPrompt, validatePersonalizationPayload, localRewrite, sanitizeCssUpdates, capText } = self.AdaptCore;
+const { buildSystemPrompt, validatePersonalizationPayload, localRewrite, sanitizeCssUpdates, capText, buildAssistantPrompt } = self.AdaptCore;
 
 // Per-tab cooldown so a page or a loop cannot burn the API quota.
 const COOLDOWN_MS = 10000;
 const lastCallByTab = new Map();
-function tooSoon(tabId) {
+function tooSoon(tabId, ms = COOLDOWN_MS, kind = 'adapt') {
   const now = Date.now();
-  if (now - (lastCallByTab.get(tabId) ?? 0) < COOLDOWN_MS) return true;
-  lastCallByTab.set(tabId, now);
+  const key = `${kind}:${tabId}`;
+  if (now - (lastCallByTab.get(key) ?? 0) < ms) return true;
+  lastCallByTab.set(key, now);
   return false;
 }
-chrome.tabs.onRemoved.addListener((id) => lastCallByTab.delete(id));
+chrome.tabs.onRemoved.addListener((id) => { lastCallByTab.delete(`adapt:${id}`); lastCallByTab.delete(`chat:${id}`); });
 
 // Environment Variable Configuration Placeholder
 self.ENV = self.ENV || {
@@ -129,6 +130,21 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       }
       handleAiProcessRequest(capText(request.pageText), tabId);
     });
+  }
+
+  if (request.action === "assistant_query") {
+    const tabId = sender.tab ? sender.tab.id : null;
+    if (tabId !== null && tooSoon(tabId, 2000, 'chat')) {
+      sendResponse({ status: "rate_limited" });
+      return false;
+    }
+    answerAssistantQuery(request.question, request.selectedText, request.pageText)
+      .then(text => sendResponse({ status: "success", text }))
+      .catch(err => {
+        console.warn("[AdaptAI Service Worker] Assistant failed:", err.message);
+        sendResponse({ status: "error" });
+      });
+    return true; // async reply
   }
 
   if (request.action === "generate_personalization_recommendations") {
@@ -430,6 +446,39 @@ async function callGroqAPI(systemInstruction, userContent, apiKey) {
   const data = await response.json();
   const textResponse = data.choices[0].message.content;
   return JSON.parse(textResponse);
+}
+
+/**
+ * Plain-text answer for the floating assistant: Gemini first, Groq as backup.
+ */
+async function answerAssistantQuery(question, selectedText, pageText) {
+  if (typeof question !== 'string' || !question.trim()) throw new Error("Empty question");
+  const { systemInstruction, userContent } = buildAssistantPrompt(question, selectedText, pageText);
+  const geminiKey = self.ENV?.GEMINI_API_KEY;
+  const groqKey = self.ENV?.GROQ_API_KEY;
+  if (geminiKey && geminiKey !== "YOUR_GEMINI_API_KEY") {
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey },
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: `${systemInstruction}\n\n${userContent}` }] }] })
+      });
+      if (res.ok) {
+        const text = (await res.json()).candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) return text.trim();
+      }
+    } catch (e) { console.warn("Gemini assistant call failed:", e.message); }
+  }
+  if (!groqKey || groqKey === "YOUR_GROQ_API_KEY") throw new Error("No valid API key.");
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${groqKey}` },
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    body: JSON.stringify({ model: "llama-3.3-70b-versatile", messages: [{ role: "system", content: systemInstruction }, { role: "user", content: userContent }] })
+  });
+  if (!res.ok) throw new Error(`Groq API error: ${res.status}`);
+  return (await res.json()).choices[0].message.content.trim();
 }
 
 /**

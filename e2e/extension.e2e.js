@@ -224,6 +224,8 @@ test('nothing goes to the AI before the reader agrees, and taking it back stops 
   await adapt(page);
   await page.locator('#consent').waitFor();
   await shot(page, 'consent');
+  await page.keyboard.press('Enter'); // a stray key must not count as agreement
+  assert.equal((await getStore('aiConsent')).aiConsent, undefined);
   await page.locator('#consent-no').click();
   await page.getByText('Nothing was sent').waitFor();
   assert.equal(aiCalls, before);

@@ -18,3 +18,5 @@ Thumbs.db
 .vscode/
 .idea/
 extension/env.js
+server/users.json
+extension/env.js

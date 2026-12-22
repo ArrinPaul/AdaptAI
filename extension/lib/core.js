@@ -49,12 +49,12 @@
   function describeProfile(profile) {
     const p = normalizeProfile(profile);
     return [
-      p.visual.theme !== 'page' && [THEME_NAMES[p.visual.theme]],
-      p.visual.fontScale > 1 && ['{0}× text', p.visual.fontScale],
-      p.visual.lineHeight && ['Line spacing'],
-      p.cognitive.dyslexicFont && ['OpenDyslexic letters'],
-      p.cognitive.simplifyText && ['Plain language'],
-      p.motor.targetExpansion && ['Larger buttons'],
+      p.visual.theme !== 'page' && ['Colours', THEME_NAMES[p.visual.theme]],
+      p.visual.fontScale > 1 && ['Text size', `${p.visual.fontScale}×`],
+      p.visual.lineHeight && ['Line spacing', String(p.visual.lineHeight)],
+      p.cognitive.dyslexicFont && ['OpenDyslexic letters', 'On'],
+      p.cognitive.simplifyText && ['Plain language', 'On'],
+      p.motor.targetExpansion && ['Larger buttons', 'On'],
     ].filter(Boolean);
   }
 

@@ -5,44 +5,65 @@
   <title>AdaptAI</title>
   <link rel="stylesheet" href="../ui/ui.css">
   <style>
-    body { width: 344px; padding: 16px; background: var(--surface); }
-    header label { font-size: 15px; color: var(--ink-2); cursor: pointer; }
-    header label { display: flex; align-items: center; gap: 8px; }
-    #trigger-adapt, #finish-setup { width: 100%; margin-top: 16px; }
-    #page-msg:not(:empty) { margin-top: 8px; }
-    #site-row { margin-top: 12px; }
+    body { width: 360px; background: var(--surface); }
+    header { padding: 16px 20px 20px; }
+    header label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+    header .switch:checked { background: var(--on-mark); border-color: var(--on-mark); }
+    header .switch:checked::after { background: var(--mark); }
+    header .btn { width: 100%; min-height: 60px; margin-top: 16px; font-size: 20px; }
+    #page-msg:not(:empty) { margin-top: 12px; }
+    #site-row { margin-top: 20px; }
     #site-row select { width: 100%; }
     #site-label { overflow-wrap: anywhere; }
-    section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
-    h2 { font-size: 16px; }
-    ul { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin-top: 8px; list-style: none; color: var(--ink-2); }
+    section { padding-block: 16px; }
+    details { padding-block: 8px; }
+    section, details { margin-inline: 20px; border-bottom: 1px solid var(--line); }
+    #account-box { border: 0; }
+    h2 { font-size: 20px; }
+    summary { font-size: 18px; }
+    ul { font-variant-numeric: tabular-nums; }
+    summary { min-height: 44px; padding-block: 8px; cursor: pointer; }
+    summary + .msg { margin-top: 4px; }
+    ul { padding: 0; margin-top: 8px; list-style: none; }
+    li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 45px; border-top: 1px solid var(--line); }
+    li:first-child { border: 0; }
+    li a { display: inline-flex; align-items: center; min-height: 44px; }
+    .plain { border: 0; padding-bottom: 0; }
+    #blocked { font-size: 20px; line-height: 1.35; margin-top: 16px; }
+    #blocked span { display: block; margin-top: 8px; }
+    #open-pdf { width: 100%; }
   </style>
 </head>
 <body>
-  <header class="line">
+  <header class="band"><div class="line">
     <span class="wordmark" translate="no">Adapt<span>AI</span></span>
-    <label><span id="status-text">On</span><input type="checkbox" class="switch" id="master-toggle" role="switch" aria-label="AdaptAI on every page" checked></label>
-  </header>
+    <label><span id="status-text">AdaptAI is on</span><input type="checkbox" class="switch" id="master-toggle" role="switch" aria-label="AdaptAI on every page" checked></label>
+  </div>
 
   <a class="btn btn-main" id="finish-setup" href="../onboarding/onboarding.html" target="_blank" hidden>Finish setting up</a>
   <button class="btn btn-main" id="trigger-adapt">Adapt this page</button>
+  <p id="blocked" role="status" hidden><b>The browser does not let extensions change this page</b><span>Try a normal website</span></p>
   <p class="msg" id="page-msg" role="status"></p>
   <div id="site-row" hidden>
     <label class="field" for="site-mode"><span id="site-label"></span></label>
-    <select id="site-mode"><option value="same">Same as everywhere</option><option value="own">Its own settings</option><option value="off">Leave as it is</option></select>
+    <select id="site-mode"><option value="same">My usual settings</option><option value="own">Its own settings</option><option value="off">Leave as it is</option></select>
   </div>
+  </header>
 
-  <section>
-    <div class="line"><h2>Your settings</h2><a href="../profile/profile.html" target="_blank" id="link-profile">Change</a></div>
+  <section class="plain">
+    <div class="line"><h2>What AdaptAI changes</h2><a class="btn" href="../profile/profile.html" target="_blank" id="link-profile">Change</a></div>
     <ul id="settings-list"></ul>
   </section>
-  <section><a href="../pdf/reader.html" target="_blank">Open a PDF</a></section>
-  <section id="shortcuts"></section>
-  <section>
-    <h2>Account</h2>
+  <section><a class="btn" id="open-pdf" href="../pdf/reader.html" target="_blank">Open a PDF</a></section>
+  <details>
+    <summary>Keyboard shortcuts</summary>
+    <div id="shortcuts"></div>
+  </details>
+  <details id="account-box">
+    <summary>Account</summary>
     <p class="msg">Only needed for plain language and asking questions.</p>
     <div id="account"></div>
-  </section>
+  </details>
 
   <script src="../lib/core.js"></script>
   <script src="../lib/strings.js"></script>

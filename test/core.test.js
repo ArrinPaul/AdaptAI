@@ -13,6 +13,7 @@ test('normalizeProfile clamps bad values and tolerates old or missing data', () 
   assert.equal(p.cognitive.simplifyText, false);
   assert.ok(core.describeProfile(undefined).length > 0, 'a new user gets a visible default');
   assert.deepEqual(core.describeProfile({}), []);
+  assert.deepEqual(core.describeProfile({ visual: { theme: 'cream', fontScale: 1.5 }, cognitive: { simplifyText: true } }), [['Colours', 'Cream'], ['Text size', '1.5×'], ['Plain language', 'On']]);
 });
 
 test('capText limits size and page text cannot close the fence, even with nested tags', () => {

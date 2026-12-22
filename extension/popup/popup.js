@@ -4,10 +4,10 @@ const READER = chrome.runtime.getURL('pdf/reader.html');
 const siteKeys = ['skipSites', 'siteSettings', 'userProfile'];
 
 async function render() {
-  const stored = await chrome.storage.local.get(['extensionEnabled', 'autoAdapt', ...siteKeys]);
+  const stored = await chrome.storage.local.get(['extensionEnabled', 'autoAdapt', 'aiConsent', ...siteKeys]);
   const on = stored.extensionEnabled !== false;
   $('master-toggle').checked = on;
-  $('status-text').textContent = on ? t('On') : t('Off');
+  $('status-text').textContent = on ? t('AdaptAI is on') : t('AdaptAI is off');
   $('finish-setup').hidden = Boolean(stored.userProfile);
   $('trigger-adapt').classList.toggle('btn-main', Boolean(stored.userProfile)); // one main action at a time
 
@@ -17,19 +17,35 @@ async function render() {
   const usable = inReader || ['http:', 'https:', 'file:'].includes(url?.protocol);
   const site = !inReader && usable && url.hostname;
   applyToPage(stored.userProfile);
-  const labels = describe(self.AdaptCore.profileFor(stored, site));
-  fillList($('settings-list'), labels.length ? labels : [t('Nothing turned on yet')]);
+  const rows = self.AdaptCore.describeProfile(self.AdaptCore.profileFor(stored, site)).map(([name, value]) => {
+    const li = document.createElement('li');
+    let shown = document.createElement('b');
+    shown.textContent = t(value);
+    if (name === 'Plain language' && stored.aiConsent?.version !== self.AdaptCore.AI_CONSENT_VERSION) { // chosen, but waiting for a yes
+      shown = Object.assign(document.createElement('a'), { href: '../profile/profile.html', target: '_blank', textContent: t('Allow AI features') });
+    }
+    li.append(t(name), shown);
+    return li;
+  });
+  if (!rows.length) rows.push(Object.assign(document.createElement('li'), { textContent: t('Nothing turned on yet') }));
+  $('settings-list').replaceChildren(...rows);
+  const own = Object.hasOwn(stored.siteSettings || {}, site);
+  $('link-profile').href = `../profile/profile.html${own ? `?site=${encodeURIComponent(site)}` : ''}`;
 
   const state = usable && await chrome.tabs.sendMessage(tab.id, { action: 'get_state' }).catch(() => null);
   const pdf = state?.pdf || (usable && !inReader && /\.pdf$/i.test(url.pathname));
-  $('trigger-adapt').disabled = !on || !usable;
+  const canChange = usable && !(inReader && !state); // the reader has nothing to change until a PDF is open
+  $('trigger-adapt').disabled = !on;
+  $('trigger-adapt').hidden = on && !canChange;
   $('trigger-adapt').dataset.pdf = pdf ? tab.url : '';
   $('trigger-adapt').textContent = pdf ? t('Read this PDF in AdaptAI') : state?.adapted ? t('Restore this page') : t('Adapt this page');
-  $('page-msg').textContent = on && !usable ? t(BLOCKED) : '';
+  if (on && !usable) $('status-text').textContent = t('On for other sites');
+  $('blocked').hidden = !on || usable;
+  $('page-msg').textContent = '';
 
   $('site-row').hidden = !(on && stored.userProfile && site && !pdf);
-  $('site-label').textContent = t('On {0}', site);
-  $('site-mode').value = stored.skipSites?.includes(site) ? 'off' : Object.hasOwn(stored.siteSettings || {}, site) ? 'own' : 'same';
+  $('site-label').textContent = t('Settings for {0}', site);
+  $('site-mode').value = stored.skipSites?.includes(site) ? 'off' : own ? 'own' : 'same';
 }
 
 $('master-toggle').addEventListener('change', async (e) => {
@@ -61,4 +77,6 @@ loadLanguage().then(() => {
   render();
   showShortcuts($('shortcuts'));
   showAccount($('account'));
+  // Opens by itself when a code from an email is waiting to be typed
+  chrome.storage.local.get('authVerified').then((s) => { if (s.authVerified === false) $('account-box').open = true; });
 });

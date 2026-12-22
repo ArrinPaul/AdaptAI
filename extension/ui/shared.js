@@ -1,13 +1,5 @@
-// Pieces used by more than one AdaptAI page: account form, shortcut display, settings list, preview.
+// Pieces used by more than one AdaptAI page: account form, shortcut display, preview.
 const $ = (id) => document.getElementById(id);
-
-function fillList(list, texts) {
-  list.replaceChildren(...texts.map((text) => {
-    const li = document.createElement('li');
-    li.textContent = text;
-    return li;
-  }));
-}
 
 // Changing the language reloads the page. Setup keeps its answers in sessionStorage, so nothing is lost.
 async function showLanguages(select) {
@@ -45,7 +37,6 @@ async function loadLanguage() {
   document.title = t(document.title);
   self.AdaptStrings.translateTree(document.body, t);
 }
-const describe = (profile) => self.AdaptCore.describeProfile(profile).map(([text, value]) => t(text, value));
 
 // Shows the keys the browser really assigned. It drops ours without warning when something else uses them.
 async function showShortcuts(container) {
@@ -67,14 +58,44 @@ async function showShortcuts(container) {
   container.replaceChildren(...rows, change);
 }
 
+// ---- Policies, in a pop-up. The toolbar menu is too small for that, so there the links open the website. ----
+function showPolicy(name) {
+  let dialog = $('policy');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'policy';
+    dialog.setAttribute('aria-labelledby', 'policy-title');
+    dialog.innerHTML = `<div class="bar"><button type="button" class="btn">Close</button></div><div class="text" lang="en"></div>`;
+    self.AdaptStrings.translateTree(dialog.firstChild, t);
+    dialog.addEventListener('click', (e) => { if (e.target === dialog || e.target.closest('.bar button')) dialog.close(); }); // Close, or the dimmed area
+    document.body.append(dialog);
+  }
+  const text = dialog.querySelector('.text');
+  text.innerHTML = self.AdaptPolicies[name]; // our own text, bundled with the extension
+  text.querySelectorAll('a[href^="http"]').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+  const title = text.querySelector('h1');
+  title.id = 'policy-title';
+  title.tabIndex = -1;
+  if (!dialog.open) dialog.showModal();
+  text.scrollTop = 0;
+  title.focus();
+}
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('[data-policy], #policy a');
+  const name = link?.dataset.policy || link?.getAttribute('href');
+  if (!self.AdaptPolicies || !Object.hasOwn(self.AdaptPolicies, name)) return;
+  e.preventDefault();
+  showPolicy(name);
+});
+
 function showAccount(container) {
   container.innerHTML = `
     <form id="auth-form">
       <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" required></label>
       <label class="field"><span id="password-label">Password, 8 or more characters</span><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required></label>
       <div class="agree"><input type="checkbox" id="auth-agree"><label for="auth-agree">For a new account: I am 18 or older, and I accept the terms and the privacy policy</label></div>
-      <p class="msg"><a href="https://arrinpaul.github.io/AdaptAI/terms" target="_blank">Terms</a> <a href="https://arrinpaul.github.io/AdaptAI/privacy" target="_blank">Privacy policy</a></p>
-      <div class="pair"><button class="btn" id="auth-login">Sign in</button><button class="btn" id="auth-signup">Create account</button></div>
+      <p class="links"><a data-policy="terms" href="https://arrinpaul.github.io/AdaptAI/terms" target="_blank">Terms</a><a data-policy="privacy" href="https://arrinpaul.github.io/AdaptAI/privacy" target="_blank">Privacy policy</a></p>
+      <div class="pair"><button class="btn" id="auth-login">Sign in</button><button class="btn btn-main" id="auth-signup">Create account</button></div>
       <button type="button" class="link" id="auth-forgot">Forgot your password?</button>
     </form>
     <form id="code-form" hidden>

@@ -129,7 +129,7 @@ const build = () => {
   // Setup shows the policies without a connection, so the extension carries a copy.
   const copy = Object.fromEntries(docs.map(([to, markdown]) => [to.replace('.html', ''), toBlocks(markdown).join('\n')]));
   return [...docs.map(([to, markdown]) => [to, page(markdown, to)]),
-    ['extension/onboarding/policies.js', `// Made by scripts/make-legal-pages.js. Do not edit.\nself.AdaptPolicies = ${JSON.stringify(copy, null, 2)};\n`]];
+    ['extension/lib/policies.js', `// Made by scripts/make-legal-pages.js. Do not edit.\nself.AdaptPolicies = ${JSON.stringify(copy, null, 2)};\n`]];
 };
 module.exports = { build };
 if (require.main === module) for (const [to, html] of build()) fs.writeFileSync(path.join(root, to), html);

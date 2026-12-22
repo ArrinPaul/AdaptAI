@@ -73,7 +73,7 @@ function showAccount(container) {
       <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" required></label>
       <label class="field"><span id="password-label">Password, 8 or more characters</span><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required></label>
       <div class="agree"><input type="checkbox" id="auth-agree"><label for="auth-agree">For a new account: I am 18 or older, and I accept the terms and the privacy policy</label></div>
-      <p class="msg"><a href="https://arrinpaul.github.io/AdaptAI/terms.html" target="_blank">Terms</a> <a href="https://arrinpaul.github.io/AdaptAI/privacy.html" target="_blank">Privacy policy</a></p>
+      <p class="msg"><a href="https://arrinpaul.github.io/AdaptAI/terms" target="_blank">Terms</a> <a href="https://arrinpaul.github.io/AdaptAI/privacy" target="_blank">Privacy policy</a></p>
       <div class="pair"><button class="btn" id="auth-login">Sign in</button><button class="btn" id="auth-signup">Create account</button></div>
       <button type="button" class="link" id="auth-forgot">Forgot your password?</button>
     </form>

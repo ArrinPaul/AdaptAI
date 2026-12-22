@@ -5,7 +5,6 @@ const HOST_ID = 'adaptai-widget-host';
 // ---------------------------------------------------------------
 // Adapting the page
 // ---------------------------------------------------------------
-const root = document.documentElement;
 let originals = [];      // [{ el, nodes }] so links and their event listeners come back exactly
 let adapted = false;
 let run = 0;             // goes up on every adapt/restore, so a late AI reply is ignored
@@ -43,23 +42,64 @@ function replaceText(el, text) {
   el.replaceChildren(...parts, rest);
 }
 
+// Contrast themes recolour all text, so every painted background must change with it.
+function markBackgrounds(top) {
+  const marks = []; // read every style first, then write: mixing the two makes big pages crawl
+  for (const el of [top, ...top.querySelectorAll('*')]) {
+    if (el.id === HOST_ID || el instanceof SVGElement || el.hasAttribute('data-adaptai-bg')) continue;
+    const { backgroundColor, backgroundImage, maskImage } = getComputedStyle(el);
+    if (maskImage && maskImage !== 'none') marks.push([el, 'icon']); // the background is the icon
+    else if (backgroundImage.includes('gradient')) marks.push([el, 'gradient']);
+    else if (backgroundColor !== 'rgba(0, 0, 0, 0)') marks.push([el, '']);
+  }
+  for (const [el, kind] of marks) el.setAttribute('data-adaptai-bg', kind);
+}
+let flags = [];      // what is on now, e.g. ['on', 'dark', 'scale']
+let sizes = {};      // CSS variables that go with the flags
+let repairs = 0;
+const themed = () => flags.includes('dark') || flags.includes('light');
+
+function showFlags() {
+  const root = document.documentElement; // looked up each time: some sites replace it
+  if (themed()) markBackgrounds(document.body);
+  else document.querySelectorAll('[data-adaptai-bg]').forEach((el) => el.removeAttribute('data-adaptai-bg'));
+  for (const name of ['--adaptai-scale', '--adaptai-lines']) {
+    if (sizes[name]) root.style.setProperty(name, sizes[name]); else root.style.removeProperty(name);
+  }
+  if (flags.length) root.dataset.adaptai = flags.join(' '); else delete root.dataset.adaptai;
+}
+
+// Pages keep adding content, and some rebuild themselves after loading, which wipes out what we added.
+const watcher = new MutationObserver((changes) => {
+  if (!ui || !document.body) return;
+  const lost = !ui.host.isConnected || (document.documentElement.dataset.adaptai || '') !== flags.join(' ');
+  if (lost && repairs < 20) { // the limit stops an endless fight with a page that keeps removing us
+    repairs++;
+    if (!ui.host.isConnected) document.body.append(ui.host);
+    showFlags();
+  } else if (themed()) {
+    for (const { addedNodes } of changes) for (const n of addedNodes) if (n.nodeType === 1 && n.isConnected) markBackgrounds(n);
+  }
+});
+
 function applySettings(profile) {
   const p = normalizeProfile(profile);
-  const flags = ['on'];
+  flags = ['on'];
+  sizes = {};
   if (p.visual.highContrast) flags.push('dark');
-  if (p.visual.fontScale > 1) { flags.push('scale'); root.style.setProperty('--adaptai-scale', p.visual.fontScale); }
-  if (p.visual.lineHeight) { flags.push('lines'); root.style.setProperty('--adaptai-lines', p.visual.lineHeight); }
+  if (p.visual.fontScale > 1) { flags.push('scale'); sizes['--adaptai-scale'] = p.visual.fontScale; }
+  if (p.visual.lineHeight) { flags.push('lines'); sizes['--adaptai-lines'] = p.visual.lineHeight; }
   if (p.cognitive.dyslexicFont) flags.push('font');
   if (p.motor.targetExpansion) flags.push('targets');
-  root.dataset.adaptai = flags.join(' ');
+  showFlags();
 }
 
 function restorePage() {
   run++;
   adapted = false;
-  delete root.dataset.adaptai;
-  root.style.removeProperty('--adaptai-scale');
-  root.style.removeProperty('--adaptai-lines');
+  flags = [];
+  sizes = {};
+  showFlags();
   for (const { el, nodes } of originals) el.replaceChildren(...nodes);
   originals = [];
   window.speechSynthesis?.cancel();
@@ -96,12 +136,11 @@ const toggleAdapt = () => (adapted ? restorePage() : adaptPage());
 
 // Page colours, dark colours, light colours, and back.
 function cycleTheme() {
-  const flags = (root.dataset.adaptai || '').split(' ').filter(Boolean);
   const now = flags.find((f) => f === 'dark' || f === 'light');
   const next = { undefined: 'dark', dark: 'light', light: null }[now];
-  const rest = flags.filter((f) => f !== now);
-  if (next) rest.push(next);
-  if (rest.length) root.dataset.adaptai = rest.join(' '); else delete root.dataset.adaptai;
+  flags = flags.filter((f) => f !== now);
+  if (next) flags.push(next);
+  showFlags();
   setStatus({ dark: 'Dark colours', light: 'Light colours' }[next] || 'Page colours', 2000);
 }
 
@@ -230,7 +269,7 @@ function mountToolbar() {
         <button id="assistant-btn" aria-label="Ask" aria-expanded="false">${ICONS.ask}<span class="label">Ask</span></button>
       </div>
     </div>`;
-  (document.body || root).append(host);
+  document.body.append(host);
   const $ = (id) => shadow.getElementById(id);
   ui = {
     host, panel: $('panel'), log: $('log'), intro: $('intro'), quote: $('quote'), status: $('status'),
@@ -251,10 +290,12 @@ function mountToolbar() {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target === ui.input) { e.preventDefault(); ask(ui.input.value); }
   });
   updateToolbar();
+  watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-adaptai'] });
 }
 
 function unmountToolbar() {
   restorePage();
+  watcher.disconnect();
   ui?.host.remove();
   ui = null;
 }

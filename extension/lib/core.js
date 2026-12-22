@@ -4,6 +4,8 @@
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.AdaptCore = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
+  const AI_CONSENT_VERSION = 1; // raise it when what is sent, or who receives it, changes: everyone is asked again
+  const TERMS_VERSION = '2026-12-22'; // the same as in server/index.js
   const MAX_TEXT = 8000;
   const MAX_PARAGRAPHS = 15;
 
@@ -123,5 +125,5 @@ ${UNTRUSTED}`,
     };
   }
 
-  return { THEMES, THEME_NAMES, LANGUAGES, profileFor, buildExplainPrompt, MAX_PARAGRAPHS, MAX_TEXT, normalizeProfile, describeProfile, shouldAutoAdapt, capText, fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt };
+  return { AI_CONSENT_VERSION, TERMS_VERSION, THEMES, THEME_NAMES, LANGUAGES, profileFor, buildExplainPrompt, MAX_PARAGRAPHS, MAX_TEXT, normalizeProfile, describeProfile, shouldAutoAdapt, capText, fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt };
 });

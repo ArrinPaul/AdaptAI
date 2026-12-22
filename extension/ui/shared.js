@@ -72,6 +72,8 @@ function showAccount(container) {
     <form id="auth-form">
       <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" required></label>
       <label class="field"><span id="password-label">Password, 8 or more characters</span><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required></label>
+      <div class="agree"><input type="checkbox" id="auth-agree"><label for="auth-agree">For a new account: I am 18 or older, and I accept the terms and the privacy policy</label></div>
+      <p class="msg"><a href="https://arrinpaul.github.io/AdaptAI/terms.html" target="_blank">Terms</a> <a href="https://arrinpaul.github.io/AdaptAI/privacy.html" target="_blank">Privacy policy</a></p>
       <div class="pair"><button class="btn" id="auth-login">Sign in</button><button class="btn" id="auth-signup">Create account</button></div>
       <button type="button" class="link" id="auth-forgot">Forgot your password?</button>
     </form>
@@ -84,18 +86,20 @@ function showAccount(container) {
       <button type="button" class="link" id="code-cancel">Cancel</button>
     </form>
     <form id="delete-form" hidden>
-      <p class="msg">This deletes your account for good. Your settings on this computer stay.</p>
+      <p class="msg" id="delete-hint">This deletes your account for good. Your settings on this computer stay.</p>
+      <p class="msg" id="export-hint">Type your password to download everything the server holds about you.</p>
       <label class="field"><span>Your password</span><input id="delete-password" type="password" autocomplete="current-password" required></label>
-      <div class="pair"><button type="button" class="btn" id="delete-cancel">Cancel</button><button class="btn danger">Delete account</button></div>
+      <div class="pair"><button type="button" class="btn" id="delete-cancel">Cancel</button><button class="btn danger" id="delete-go">Delete account</button><button class="btn" id="export-go">Download</button></div>
     </form>
     <div id="auth-signed-in" hidden>
       <p class="msg" id="auth-who"></p>
       <div class="pair"><button type="button" class="btn" id="auth-logout">Sign out</button><button type="button" class="btn" id="auth-delete">Delete account</button></div>
+      <button type="button" class="link" id="auth-export">Download my data</button>
     </div>
     <p class="msg" id="auth-msg" role="status"></p>`;
   self.AdaptStrings.translateTree(container, t);
 
-  let view = 'form'; // form | verify | reset | delete, while not simply signed in
+  let view = 'form'; // form | verify | reset | delete | export, while not simply signed in
   let email = '';
   const say = (text, isError = false) => { $('auth-msg').textContent = text ? t(text) : ''; $('auth-msg').classList.toggle('error', isError); };
   async function render() {
@@ -105,7 +109,9 @@ function showAccount(container) {
     const codeView = view === 'verify' || view === 'reset';
     $('auth-form').hidden = Boolean(authToken) || codeView;
     $('code-form').hidden = !codeView;
-    $('delete-form').hidden = view !== 'delete';
+    $('delete-form').hidden = view !== 'delete' && view !== 'export';
+    for (const id of ['delete-hint', 'delete-go']) $(id).hidden = view !== 'delete';
+    for (const id of ['export-hint', 'export-go']) $(id).hidden = view !== 'export';
     $('auth-signed-in').hidden = !authToken || view !== 'form';
     $('auth-who').textContent = authToken ? t('Signed in as {0}', authEmail) : '';
     $('new-password-field').hidden = view !== 'reset';
@@ -113,21 +119,25 @@ function showAccount(container) {
     $('code-cancel').hidden = view === 'verify' && !authToken;
     $('code-hint').textContent = t('We sent a code to {0}. It works for 15 minutes.', email);
   }
+  let lastReply;
   // Runs one account step. Returns true when it worked, and shows the reason when it did not.
   async function step(name, details, working) {
     say(working);
     const reply = await chrome.runtime.sendMessage({ action: 'account', step: name, email, ...details });
+    lastReply = reply;
     say(reply.ok ? '' : reply.error, !reply.ok);
     return reply.ok;
   }
-  const show = (next) => { view = next; container.querySelectorAll('input:not(#auth-email)').forEach((el) => { el.value = ''; }); return render(); };
+  const show = (next) => { view = next; container.querySelectorAll('input:not(#auth-email, #auth-agree)').forEach((el) => { el.value = ''; }); return render(); };
 
   // Enter submits as "Sign in", the first button. The browser checks the email and password length.
   $('auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     email = $('auth-email').value.trim();
     const signup = e.submitter?.id === 'auth-signup';
-    if (await step(signup ? 'signup' : 'login', { password: $('auth-password').value }, signup ? 'Creating your account' : 'Signing in')) show('form');
+    if (signup && !$('auth-agree').checked) { say('Confirm that you are 18 or older and accept the terms', true); $('auth-agree').focus(); return; }
+    const agreed = signup ? { adult: true, terms: self.AdaptCore.TERMS_VERSION } : {};
+    if (await step(signup ? 'signup' : 'login', { password: $('auth-password').value, ...agreed }, signup ? 'Creating your account' : 'Signing in')) show('form');
   });
   $('auth-forgot').addEventListener('click', async () => {
     email = $('auth-email').value.trim();
@@ -144,10 +154,20 @@ function showAccount(container) {
   $('code-resend').addEventListener('click', async () => { if (await step('forgot', {}, 'Sending a code')) say('A new code is on its way'); });
   $('code-cancel').addEventListener('click', async () => { if (view === 'verify') await chrome.runtime.sendMessage({ action: 'sign_out' }); say(''); show('form'); });
   $('auth-logout').addEventListener('click', async () => { await chrome.runtime.sendMessage({ action: 'sign_out' }); show('form'); });
+  $('auth-export').addEventListener('click', () => { say(''); show('export'); });
   $('auth-delete').addEventListener('click', () => { say(''); show('delete'); });
   $('delete-cancel').addEventListener('click', () => { say(''); show('form'); });
   $('delete-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (view === 'export') {
+      if (!await step('export', { password: $('delete-password').value }, 'Checking')) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(lastReply.data, null, 2)], { type: 'application/json' }));
+      link.download = 'adaptai-my-data.json';
+      link.click();
+      show('form');
+      return;
+    }
     if (await step('delete', { password: $('delete-password').value }, 'Deleting')) { await show('form'); say('Your account is deleted'); }
   });
   render();

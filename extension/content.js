@@ -3,7 +3,7 @@
 if (!self.adaptaiIsRunning?.()) {
 self.adaptaiIsRunning = () => Boolean(chrome.runtime?.id);
 
-const { normalizeProfile, profileFor, shouldAutoAdapt, fitParagraphs, MAX_PARAGRAPHS, THEMES, THEME_NAMES } = self.AdaptCore;
+const { normalizeProfile, profileFor, shouldAutoAdapt, fitParagraphs, MAX_PARAGRAPHS, THEMES, THEME_NAMES, AI_CONSENT_VERSION } = self.AdaptCore;
 let t = self.AdaptStrings.translator();
 const HOST_ID = 'adaptai-widget-host';
 
@@ -194,7 +194,7 @@ async function rewritePage() {
   const key = JSON.stringify([language, paragraphs]);
   if (lastRewrite?.key !== key) {
     setStatus(t('Rewriting in plain language'));
-    const reply = await send({ action: 'rewrite', paragraphs, language });
+    const reply = await sendToAi({ action: 'rewrite', paragraphs, language });
     if (thisRun !== run) return;
     if (!reply.ok) { setStatus(`${t('Text not rewritten.')} ${t(reply.error)}`, 8000); return; }
     lastRewrite = { key, paragraphs: reply.paragraphs };
@@ -217,6 +217,33 @@ const currentTheme = () => flags.find((f) => f.startsWith('theme-'))?.slice(6) |
 async function send(message) {
   try { return await chrome.runtime.sendMessage(message) || { ok: false, error: 'No reply' }; }
   catch { return { ok: false, error: 'AdaptAI was updated. Reload this page to use it' }; }
+}
+
+// Text from a page with a password or card form is never sent, whatever the reader pressed.
+const isPrivatePage = () => [...document.querySelectorAll('input[type="password"], input[autocomplete^="cc-"]')].some(isVisible);
+
+async function sendToAi(message) {
+  if (isPrivatePage()) return { ok: false, error: 'This page has a sign-in or payment form, so its text was not sent' };
+  let reply = await send(message);
+  if (reply.error === 'AI_CONSENT') {
+    if (!await askConsent()) return { ok: false, error: 'Nothing was sent' };
+    reply = await send(message);
+  }
+  return reply;
+}
+// Shown once, before anything is sent. Closing it or doing nothing means no.
+function askConsent() {
+  ui.consent.hidden = false;
+  ui.consentYes.focus();
+  return new Promise((resolve) => {
+    const answer = async (yes) => {
+      if (yes) await chrome.storage.local.set({ aiConsent: { version: AI_CONSENT_VERSION, date: new Date().toISOString() } });
+      if (ui) ui.consent.hidden = true;
+      resolve(yes);
+    };
+    ui.answerConsent?.(false); // an earlier question that was never answered
+    ui.answerConsent = (yes) => { ui.answerConsent = null; answer(yes); };
+  });
 }
 
 // ---------------------------------------------------------------
@@ -443,7 +470,7 @@ async function explainWord() {
   ui.explainCard.hidden = false;
   placeNear(ui.explainCard, found.rect);
   ui.explainClose.focus();
-  const reply = await send({ action: 'explain', word: found.word, sentence: found.sentence, language: profile.cognitive.language });
+  const reply = await sendToAi({ action: 'explain', word: found.word, sentence: found.sentence, language: profile.cognitive.language });
   if (ui) ui.explainText.textContent = reply.ok ? reply.text : t(reply.error);
 }
 
@@ -455,6 +482,7 @@ const ICONS = {
   listen: icon('<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>'),
   contrast: icon('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>'),
   focus: icon('<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 12h8"/>'),
+  shrink: icon('<path d="M9 6l6 6-6 6"/>'),
   stop: icon('<rect x="6" y="6" width="12" height="12" rx="1"/>'),
   ask: icon('<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.5A8 8 0 1 1 21 12z"/>'),
   close: icon('<path d="M6 6l12 12M18 6 6 18"/>'),
@@ -505,6 +533,12 @@ textarea::placeholder { color: var(--ink-2); opacity: 1; }
 .pop { position: fixed; z-index: 2147483647; font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); }
 #explain-btn { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 2px 8px rgba(10,14,24,.3); }
 .card { width: 320px; max-width: calc(100vw - 16px); padding: 8px 8px 16px 16px; border-radius: 12px; text-align: left; }
+.consent { display: grid; gap: 8px; width: 360px; padding: 16px; }
+.consent a { color: var(--accent); }
+.consent div { justify-content: flex-start; margin-top: 4px; }
+.consent .yes { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.consent .no { border: 1px solid var(--edge); }
+.bar.small > :not(#adapt-btn, #size-btn) { display: none; }
 .card div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card b { font-weight: 700; overflow-wrap: anywhere; }
 .card p { white-space: pre-wrap; padding-right: 8px; }
@@ -545,6 +579,13 @@ function mountToolbar() {
         </div>
       </section>
       <section class="tip" id="tip" aria-label="How to use AdaptAI" hidden><p id="tip-text"></p><button id="tip-close">Got it</button></section>
+      <section class="card consent" id="consent" role="alertdialog" aria-labelledby="consent-title" hidden>
+        <b id="consent-title">Send text from pages to an AI service?</b>
+        <p>To rewrite, explain or answer, the text you ask about goes to the AdaptAI server, then to Google Gemini or Groq. They may process it in other countries.</p>
+        <p>It happens only when you press Plain language, Explain or Ask, or Adapt with plain language on. Do not use it on private pages. You can turn it off in settings.</p>
+        <a href="https://arrinpaul.github.io/AdaptAI/privacy.html" target="_blank" rel="noopener">Privacy policy</a>
+        <div><button class="yes" id="consent-yes">Agree</button><button class="no" id="consent-no">Not now</button></div>
+      </section>
       <div class="status" id="status" role="status" hidden></div>
       <div class="themes" id="themes" role="group" aria-label="Colours for this page" hidden>${THEMES.map((name) => `<button data-theme="${name}"><span class="swatch" aria-hidden="true">Aa</span>${THEME_NAMES[name]}</button>`).join('')}</div>
       <div class="bar" role="toolbar" aria-label="AdaptAI">
@@ -555,6 +596,7 @@ function mountToolbar() {
         <button id="focus-btn" aria-label="Focus" aria-pressed="false">${ICONS.focus}<span class="label">Focus</span></button>
         <button id="theme-btn" aria-label="Colours" aria-expanded="false">${ICONS.contrast}<span class="label">Colours</span></button>
         <button id="assistant-btn" aria-label="Ask" aria-expanded="false">${ICONS.ask}<span class="label">Ask</span></button>
+        <button class="icon" id="size-btn" aria-label="Make the toolbar smaller">${ICONS.shrink}</button>
       </div>
     </div>
     <button class="pop" id="explain-btn" hidden>Explain</button>
@@ -566,6 +608,7 @@ function mountToolbar() {
   ui = {
     host, panel: $('panel'), log: $('log'), intro: $('intro'), quote: $('quote'), status: $('status'),
     adapt: $('adapt-btn'), plain: $('plain-btn'), tip: $('tip'), tipText: $('tip-text'),
+    consent: $('consent'), consentYes: $('consent-yes'), bar: shadow.querySelector('.bar'), size: $('size-btn'),
     stop: $('stop-btn'), focus: $('focus-btn'), theme: $('theme-btn'), themes: $('themes'), shadow,
     explain: $('explain-btn'), explainCard: $('explain-card'), explainWord: $('explain-word'), explainText: $('explain-text'), explainClose: $('explain-close'), listen: $('listen-btn'), assistant: $('assistant-btn'),
     input: $('adaptai-assistant-input'), send: $('adaptai-assistant-send'),
@@ -575,6 +618,19 @@ function mountToolbar() {
   $('tip-close').addEventListener('click', () => { chrome.storage.local.remove('showTip'); ui.tip.hidden = true; ui.adapt.focus(); });
   ui.listen.addEventListener('click', toggleSpeech);
   showTip();
+  ui.consentYes.addEventListener('click', () => ui.answerConsent?.(true));
+  $('consent-no').addEventListener('click', () => ui.answerConsent?.(false));
+  const showSize = (small) => {
+    ui.bar.classList.toggle('small', small);
+    ui.size.setAttribute('aria-label', small ? t('Show all tools') : t('Make the toolbar smaller'));
+    ui.size.firstElementChild.style.transform = small ? 'rotate(180deg)' : '';
+  };
+  ui.size.addEventListener('click', () => {
+    const small = !ui.bar.classList.contains('small');
+    showSize(small);
+    chrome.storage.local.set({ toolbarSmall: small });
+  });
+  chrome.storage.local.get('toolbarSmall').then(({ toolbarSmall }) => { if (toolbarSmall && ui) showSize(true); });
   ui.stop.addEventListener('click', () => { stopSpeech(); ui.listen.focus(); });
   ui.focus.addEventListener('click', () => {
     setFocus(!focusOn);
@@ -597,7 +653,8 @@ function mountToolbar() {
   for (const type of ['keydown', 'keypress', 'keyup']) shadow.addEventListener(type, (e) => e.stopPropagation());
   shadow.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (!ui.explainCard.hidden) ui.explainCard.hidden = true;
+      if (!ui.consent.hidden) ui.answerConsent?.(false);
+      else if (!ui.explainCard.hidden) ui.explainCard.hidden = true;
       else if (!ui.themes.hidden) { toggleThemes(); ui.theme.focus(); }
       else if (!ui.panel.hidden) toggleAssistant();
     }
@@ -677,7 +734,7 @@ async function ask(question) {
   ui.input.focus(); // the button that was pressed may be gone now
   add('q', question);
   const answer = add('a wait', t('Reading the page'));
-  const reply = await send({ action: 'ask', question, selectedText, language: profile.cognitive.language, pageText: getReadable().map(textOf).join('\n').slice(0, 9000) });
+  const reply = await sendToAi({ action: 'ask', question, selectedText, language: profile.cognitive.language, pageText: getReadable().map(textOf).join('\n').slice(0, 9000) });
   answer.className = reply.ok ? 'a' : 'a err';
   answer.textContent = reply.ok ? reply.text : t(reply.error);
   asking = false;

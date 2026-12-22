@@ -1,4 +1,5 @@
 // Service worker: shortcuts, accounts, and calls to the AdaptAI backend, which holds the AI keys.
+importScripts('lib/core.js');
 const DEFAULT_BACKEND = 'http://localhost:8787';
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
@@ -59,18 +60,22 @@ async function callBackend(path, body, token) {
   return data;
 }
 
-// step: signup, login, verify, forgot, reset or delete.
-async function account({ step, email, password, code }) {
-  const reply = await callBackend(`/auth/${step}`, { email, password, code });
+// step: signup, login, verify, forgot, reset, export or delete.
+async function account({ step, email, ...details }) {
+  const reply = await callBackend(`/auth/${step}`, { ...details, email, action: undefined });
   if (reply.token) await chrome.storage.local.set({ authToken: reply.token, authEmail: email.toLowerCase(), authVerified: reply.verified });
   if (step === 'verify') await chrome.storage.local.set({ authVerified: true });
   if (step === 'delete') await signOut();
+  return { data: reply.data };
 }
 const signOut = () => chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']);
 
 async function callAi(path, body) {
   const { authToken } = await chrome.storage.local.get('authToken');
   if (!authToken) throw new Error('Sign in from the AdaptAI menu to use AI features');
+  // Checked here, in the one place every AI request passes through.
+  const { aiConsent } = await chrome.storage.local.get('aiConsent');
+  if (aiConsent?.version !== self.AdaptCore.AI_CONSENT_VERSION) throw new Error('AI_CONSENT');
   return callBackend(path, body, authToken);
 }
 

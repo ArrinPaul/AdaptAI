@@ -4,6 +4,7 @@
 // shortcut: rate limits live in memory, so run ONE process; move them to a shared store before adding more.
 const http = require('node:http');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { DatabaseSync } = require('node:sqlite');
@@ -14,15 +15,18 @@ const MAX_BODY = 64 * 1024;
 const TOKEN_TTL_MS = 7 * 24 * 3600 * 1000;
 const CODE_TTL_MS = 15 * 60 * 1000;
 const CODE_TRIES = 5;
+const DAY_MS = 24 * 3600 * 1000;
+const TERMS_VERSION = '2026-12-22'; // change it with terms.html
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 // Sliding window: returns true once `key` has made more than `max` calls in `windowMs`.
 function createLimiter(max, windowMs) {
   const hits = new Map();
+  // Forget keys (some are internet addresses) once their window has passed.
+  setInterval(() => { for (const [k, t] of hits) if (Date.now() - t.at(-1) > windowMs) hits.delete(k); }, windowMs).unref();
   return (key) => {
     const now = Date.now();
-    if (hits.size > 10000) for (const [k, t] of hits) if (now - t.at(-1) > windowMs) hits.delete(k);
     const recent = (hits.get(key) || []).filter((t) => now - t < windowMs);
     if (recent.length >= max) return true;
     recent.push(now);
@@ -41,7 +45,13 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   const totalDaily = Number(env.DAILY_TOTAL) || 2000; // the spending cap: AI requests a day for everyone together
   const mailOn = Boolean(env.RESEND_API_KEY && env.MAIL_FROM);
 
+  // Email addresses are never stored. An account is found by a keyed hash of its address, which people type
+  // each time. Changing DATA_KEY makes existing accounts unreachable, so keep it when TOKEN_SECRET changes.
+  const dataKey = env.DATA_KEY || secret;
+  const userId = (email) => crypto.createHmac('sha256', dataKey).update(`email:${email.toLowerCase()}`).digest('base64url');
+
   const db = new DatabaseSync(usersFile);
+  db.exec('PRAGMA secure_delete = ON'); // deleted accounts are overwritten, not only unlinked
   db.exec('CREATE TABLE IF NOT EXISTS users (email TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL, created TEXT NOT NULL) STRICT');
   if (db.prepare('PRAGMA user_version').get().user_version < 1) {
     // Accounts made before email checks existed count as verified.
@@ -53,17 +63,38 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
       PRAGMA user_version = 1;
       COMMIT`);
   }
-  const findUser = db.prepare('SELECT salt, hash, verified, version FROM users WHERE email = ?');
+  if (db.prepare('PRAGMA user_version').get().user_version < 2) {
+    db.exec('BEGIN; ALTER TABLE users RENAME COLUMN email TO id; ALTER TABLE codes RENAME COLUMN email TO id; ALTER TABLE usage RENAME COLUMN email TO id; ALTER TABLE users ADD COLUMN terms TEXT; DELETE FROM codes');
+    for (const table of ['users', 'usage']) {
+      const change = db.prepare(`UPDATE ${table} SET id = ? WHERE id = ?`);
+      for (const { id } of db.prepare(`SELECT DISTINCT id FROM ${table}`).all()) change.run(userId(id), id);
+    }
+    db.exec('PRAGMA user_version = 2; COMMIT; VACUUM');
+  }
+  const findUser = db.prepare('SELECT salt, hash, verified, version, created, terms FROM users WHERE id = ?');
   // Signing up again replaces an account only while its email was never confirmed.
-  const addUser = db.prepare(`INSERT INTO users (email, salt, hash, created, verified) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT (email) DO UPDATE SET salt = excluded.salt, hash = excluded.hash, verified = excluded.verified, version = version + 1 WHERE verified = 0`);
-  const setVerified = db.prepare('UPDATE users SET verified = 1 WHERE email = ?');
-  const setPassword = db.prepare('UPDATE users SET salt = ?, hash = ?, verified = 1, version = version + 1 WHERE email = ?');
-  const saveCode = db.prepare('INSERT OR REPLACE INTO codes (email, code, expires) VALUES (?, ?, ?)');
-  const tryCode = db.prepare('UPDATE codes SET tries = tries + 1 WHERE email = ? AND expires > ? AND tries < ? RETURNING code');
-  const dropCode = db.prepare('DELETE FROM codes WHERE email = ?');
-  const addUsage = db.prepare('INSERT INTO usage (day, email, count) VALUES (?, ?, 1) ON CONFLICT (day, email) DO UPDATE SET count = count + 1');
-  const usageToday = db.prepare('SELECT COALESCE(SUM(count), 0) AS total, COALESCE(SUM(CASE WHEN email = ? THEN count END), 0) AS mine FROM usage WHERE day = ?');
+  const addUser = db.prepare(`INSERT INTO users (id, salt, hash, created, verified, terms) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id) DO UPDATE SET terms = excluded.terms, salt = excluded.salt, hash = excluded.hash, verified = excluded.verified, version = version + 1 WHERE verified = 0`);
+  const setVerified = db.prepare('UPDATE users SET verified = 1 WHERE id = ?');
+  const setPassword = db.prepare('UPDATE users SET salt = ?, hash = ?, verified = 1, version = version + 1 WHERE id = ?');
+  const saveCode = db.prepare('INSERT OR REPLACE INTO codes (id, code, expires) VALUES (?, ?, ?)');
+  const tryCode = db.prepare('UPDATE codes SET tries = tries + 1 WHERE id = ? AND expires > ? AND tries < ? RETURNING code');
+  const dropCode = db.prepare('DELETE FROM codes WHERE id = ?');
+  const addUsage = db.prepare('INSERT INTO usage (day, id, count) VALUES (?, ?, 1) ON CONFLICT (day, id) DO UPDATE SET count = count + 1');
+  const usageToday = db.prepare('SELECT COALESCE(SUM(count), 0) AS total, COALESCE(SUM(CASE WHEN id = ? THEN count END), 0) AS mine FROM usage WHERE day = ?');
+
+  const listUsage = db.prepare('SELECT day, count FROM usage WHERE id = ? ORDER BY day');
+
+  // Keep nothing longer than PRIVACY.md says.
+  function cleanUp() {
+    const before = (days) => new Date(Date.now() - days * DAY_MS).toISOString();
+    db.prepare('DELETE FROM codes WHERE expires < ?').run(Date.now());
+    db.prepare('DELETE FROM usage WHERE day < ?').run(before(366).slice(0, 10));
+    db.prepare('DELETE FROM users WHERE verified = 0 AND created < ?').run(before(7));
+  }
+  cleanUp();
+  const cleaner = setInterval(cleanUp, DAY_MS);
+  cleaner.unref();
 
   const aiLimited = createLimiter(30, 60 * 1000); // per account
   const authLimited = createLimiter(20, 15 * 60 * 1000); // per IP, all account actions together
@@ -71,8 +102,8 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
 
   const sign = (data) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
   // The version changes with the password, which signs out every other device.
-  function makeToken(email) {
-    const body = Buffer.from(JSON.stringify({ email, version: findUser.get(email).version, exp: Date.now() + TOKEN_TTL_MS })).toString('base64url');
+  function makeToken(id) {
+    const body = Buffer.from(JSON.stringify({ id, version: findUser.get(id).version, exp: Date.now() + TOKEN_TTL_MS })).toString('base64url');
     return `${body}.${sign(body)}`;
   }
   function verifyToken(token) {
@@ -82,7 +113,7 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     const given = Buffer.from(sig);
     if (good.length !== given.length || !crypto.timingSafeEqual(good, given)) return null;
     const p = JSON.parse(Buffer.from(body, 'base64url').toString()); // safe: we signed it
-    return p.exp > Date.now() && findUser.get(p.email)?.version === p.version ? p.email : null;
+    return p.exp > Date.now() && findUser.get(p.id || '')?.version === p.version ? p.id : null;
   }
   const hash = async (pw, salt) => (await scrypt(pw, salt, 64)).toString('hex');
 
@@ -138,10 +169,10 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   }
 
   // Six-digit codes are typed into the extension, so no web pages or links are needed.
-  async function sendCode(email, subject) {
-    if (mailLimited(email)) throw fail(429, 'Too many codes sent. Try again in 15 minutes');
+  async function sendCode(id, email, subject) {
+    if (mailLimited(id)) throw fail(429, 'Too many codes sent. Try again in 15 minutes');
     const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
-    saveCode.run(email, sign(`${email}:${code}`), Date.now() + CODE_TTL_MS);
+    saveCode.run(id, sign(`${id}:${code}`), Date.now() + CODE_TTL_MS);
     if (!mailOn) { console.log(`[mail] not set up. Code for ${email}: ${code}`); return; }
     try {
       await post('https://api.resend.com/emails', { Authorization: `Bearer ${env.RESEND_API_KEY}` }, {
@@ -153,13 +184,13 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
       throw fail(502, 'The email could not be sent. Try again later');
     }
   }
-  function useCode(email, code) {
-    const row = tryCode.get(email, Date.now(), CODE_TRIES);
-    const given = Buffer.from(sign(`${email}:${String(code).trim()}`));
+  function useCode(id, code) {
+    const row = tryCode.get(id, Date.now(), CODE_TRIES);
+    const given = Buffer.from(sign(`${id}:${String(code).trim()}`));
     if (!row || !crypto.timingSafeEqual(given, Buffer.from(row.code))) throw fail(400, 'That code is wrong or too old');
-    dropCode.run(email);
+    dropCode.run(id);
   }
-  const session = (email) => ({ token: makeToken(email), verified: Boolean(findUser.get(email).verified) });
+  const session = (id) => ({ token: makeToken(id), verified: Boolean(findUser.get(id).verified) });
   const checkPassword = (password) => {
     if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw fail(400, 'Use a password of 8 or more characters');
   };
@@ -169,40 +200,50 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     return Boolean(user) && crypto.timingSafeEqual(given, Buffer.from(user.hash));
   }
 
+  const rightPassword = async (id, password) => typeof password === 'string' && passwordMatches(findUser.get(id), password.slice(0, 200));
+
   const accountActions = {
-    async signup(email, { password }) {
+    async signup(id, { password, adult, terms }, email) {
       checkPassword(password);
+      // The AI providers do not allow use by under-18s, and Indian law needs a parent's consent for them.
+      if (adult !== true || terms !== TERMS_VERSION) throw fail(400, 'Confirm that you are 18 or older and accept the terms');
       const salt = crypto.randomBytes(16).toString('hex');
-      const { changes } = addUser.run(email, salt, await hash(password, salt), new Date().toISOString(), mailOn ? 0 : 1);
+      const { changes } = addUser.run(id, salt, await hash(password, salt), new Date().toISOString(), mailOn ? 0 : 1, terms);
       if (!changes) throw fail(409, 'That email already has an account. Sign in instead');
-      if (mailOn) await sendCode(email, 'Confirm your email for AdaptAI');
-      return session(email);
+      if (mailOn) await sendCode(id, email, 'Confirm your email for AdaptAI');
+      return session(id);
     },
-    async login(email, { password }) {
+    async login(id, { password }) {
       checkPassword(password);
-      if (!await passwordMatches(findUser.get(email), password)) throw fail(401, 'Email or password is incorrect');
-      return session(email);
+      if (!await passwordMatches(findUser.get(id), password)) throw fail(401, 'Email or password is incorrect');
+      return session(id);
     },
-    async verify(email, { code }) {
-      useCode(email, code);
-      setVerified.run(email);
+    async verify(id, { code }) {
+      useCode(id, code);
+      setVerified.run(id);
       return { ok: true };
     },
-    async forgot(email) {
+    async forgot(id, _body, email) {
       // The same answer either way, so this does not reveal who has an account.
-      if (findUser.get(email)) await sendCode(email, 'Reset your AdaptAI password');
+      if (findUser.get(id)) await sendCode(id, email, 'Reset your AdaptAI password');
       return { ok: true };
     },
-    async reset(email, { code, password }) {
+    async reset(id, { code, password }) {
       checkPassword(password);
-      useCode(email, code);
+      useCode(id, code);
       const salt = crypto.randomBytes(16).toString('hex');
-      setPassword.run(salt, await hash(password, salt), email);
-      return session(email);
+      setPassword.run(salt, await hash(password, salt), id);
+      return session(id);
     },
-    async delete(email, { password }) {
-      if (typeof password !== 'string' || !await passwordMatches(findUser.get(email), password.slice(0, 200))) throw fail(401, 'The password is incorrect');
-      for (const table of ['users', 'codes', 'usage']) db.prepare(`DELETE FROM ${table} WHERE email = ?`).run(email);
+    // Everything held about a person, for their right to see it.
+    async export(id, { password }) {
+      if (!await rightPassword(id, password)) throw fail(401, 'The password is incorrect');
+      const { created, verified, terms } = findUser.get(id);
+      return { data: { created, emailConfirmed: Boolean(verified), termsAccepted: terms, aiRequestsPerDay: listUsage.all(id), note: 'Your email address is stored only as a one-way code, and your password only as a salted hash. Page text, questions and answers are not stored.' } };
+    },
+    async delete(id, { password }) {
+      if (!await rightPassword(id, password)) throw fail(401, 'The password is incorrect');
+      for (const table of ['users', 'codes', 'usage']) db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
       return { ok: true };
     },
   };
@@ -212,20 +253,20 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     if (authLimited(forwarded || req.socket.remoteAddress)) throw fail(429, 'Too many attempts. Try again in 15 minutes');
     const body = await readJson(req);
     if (typeof body.email !== 'string' || !EMAIL_RE.test(body.email)) throw fail(400, 'Enter a valid email address');
-    return accountActions[action](body.email.toLowerCase(), body);
+    return accountActions[action](userId(body.email), body, body.email);
   }
 
   async function ai(req, task) {
-    const email = verifyToken((req.headers.authorization || '').replace(/^Bearer /, ''));
-    if (!email) throw fail(401, 'Sign in to use AI features');
-    if (aiLimited(email)) throw fail(429, 'Too many requests. Wait a minute and try again');
-    if (!findUser.get(email).verified) throw fail(403, 'Confirm your email first, from the AdaptAI menu');
+    const id = verifyToken((req.headers.authorization || '').replace(/^Bearer /, ''));
+    if (!id) throw fail(401, 'Sign in to use AI features');
+    if (aiLimited(id)) throw fail(429, 'Too many requests. Wait a minute and try again');
+    if (!findUser.get(id).verified) throw fail(403, 'Confirm your email first, from the AdaptAI menu');
     const body = await readJson(req);
     const day = new Date().toISOString().slice(0, 10);
-    const { total, mine } = usageToday.get(email, day);
+    const { total, mine } = usageToday.get(id, day);
     if (mine >= perUserDaily) throw fail(429, 'You have used all your AI requests for today');
     if (total >= totalDaily) throw fail(503, 'AdaptAI has reached its limit for today. Try again tomorrow');
-    addUsage.run(day, email); // counted before the call, so parallel requests cannot slip past the cap
+    addUsage.run(day, id); // counted before the call, so parallel requests cannot slip past the cap
     if (task === 'rewrite') {
       const paragraphs = fitParagraphs(body.paragraphs);
       if (!paragraphs.length) throw fail(400, 'Nothing to rewrite');
@@ -270,10 +311,10 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
       if (!e.status) console.error(e);
       body = { error: e.status ? e.message : 'Something went wrong on the server' };
     }
-    res.writeHead(status, { 'Content-Type': 'application/json' });
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(JSON.stringify(body));
   });
-  server.on('close', () => db.close());
+  server.on('close', () => { clearInterval(cleaner); db.close(); });
   return server;
 }
 
@@ -283,5 +324,11 @@ if (require.main === module) {
   const port = Number(process.env.PORT) || 8787;
   const host = process.env.HOST || '127.0.0.1'; // set HOST=0.0.0.0 when a proxy or container needs it
   if (host !== '127.0.0.1' && !(process.env.RESEND_API_KEY && process.env.MAIL_FROM)) console.warn('Email is not set up: anyone can sign up with any address. Set RESEND_API_KEY and MAIL_FROM');
+  // On your own computer a secret is made once and kept, so accounts survive a restart.
+  if (!process.env.TOKEN_SECRET && host === '127.0.0.1') {
+    const file = path.join(__dirname, '.local-secret');
+    if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+    process.env.TOKEN_SECRET = fs.readFileSync(file, 'utf8');
+  }
   createApp().listen(port, host, () => console.log(`AdaptAI backend on http://${host}:${port}`));
 }

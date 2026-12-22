@@ -75,7 +75,7 @@ To use everything except the AI features, you only need Chrome 120 or later (or 
 For plain language and the assistant, also run the backend. It needs [Node](https://nodejs.org) 22.13 or later and a key from [Gemini](https://aistudio.google.com/), [Groq](https://console.groq.com/) or both:
 
 ```bash
-cp .env.example .env     # then fill in TOKEN_SECRET and your keys
+cp .env.example .env     # then fill in your AI key
 npm start                # http://localhost:8787
 ```
 
@@ -86,6 +86,7 @@ Then create an account from the AdaptAI toolbar menu. To use a backend on anothe
 The `Dockerfile` runs it on any container host. Give it a volume at `/data`, https, and the settings from `.env.example`. Then set `DEFAULT_BACKEND` in `extension/background.js` to its address.
 
 - **Cost:** `DAILY_PER_USER` and `DAILY_TOTAL` cap AI requests per day. Also set a spending limit with your AI provider.
+- **Keys:** set `DATA_KEY` once and never change it. Use a paid Gemini project: on the free tier Google may use people's text to improve its products.
 - **Email:** set `RESEND_API_KEY` and `MAIL_FROM` so people confirm their address and can reset a password. Without them, codes are only printed to the log, and anyone can sign up with any address.
 - **One process:** accounts are in one SQLite file and short-term limits in memory. Move both before running more than one copy.
 
@@ -147,7 +148,9 @@ e2e/               The real extension in a real browser
 
 ## Privacy and security
 
-See [PRIVACY.md](PRIVACY.md). In short: page text leaves your browser only if you turn on plain language and adapt a page, or ask a question. AI keys stay on the backend.
+See [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md) and [SECURITY.md](SECURITY.md). In short: page text leaves your browser only when you press a button for an AI feature, and only after you agree. The server stores no page text and no readable email addresses. AI features are for people aged 18 or over.
+
+The web pages are made from those documents: run `node scripts/make-legal-pages.js` after changing one.
 
 ## Testing
 

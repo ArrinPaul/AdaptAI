@@ -3,42 +3,65 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AdaptAI privacy policy</title>
+  <title>Privacy policy | AdaptAI</title>
   <link rel="icon" href="extension/icons/32.png">
   <link rel="stylesheet" href="extension/ui/ui.css">
   <style>
     .wrap { max-width: 760px; margin: 0 auto; padding: 0 24px 80px; }
-    nav { display: flex; align-items: center; justify-content: space-between; min-height: 80px; }
-    nav div { display: flex; gap: 24px; }
-    nav a:not(.wordmark) { color: var(--ink-2); }
+    nav, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; min-height: 80px; }
+    nav .wordmark { margin-right: auto; }
+    footer { margin-top: 56px; border-top: 1px solid var(--line); }
     h1 { margin: 40px 0 16px; font-size: 40px; }
+    h2 { margin: 48px 0 12px; font-size: 26px; }
     main { font-size: 18px; line-height: 1.6; }
-    main p, table { margin-bottom: 20px; }
-    table { width: 100%; border-collapse: collapse; }
+    main p, main ul, .table { margin-bottom: 20px; }
+    main ul { padding-left: 24px; }
+    main li { margin-bottom: 8px; }
+    .table { overflow-x: auto; }
+    table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 17px; }
     th, td { padding: 12px 16px 12px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <nav aria-label="Main">
-      <a class="wordmark" href="index.html">Adapt<span>AI</span></a>
-      <div><a href="privacy.html">Privacy</a><a href="https://github.com/ArrinPaul/AdaptAI">GitHub</a></div>
-    </nav>
+    <nav aria-label="Main"><a class="wordmark" href="index.html">Adapt<span>AI</span></a><a href="https://github.com/ArrinPaul/AdaptAI">GitHub</a></nav>
     <main>
-      <h1>Privacy</h1>
+      <h1>Privacy policy</h1>
       <p>Last updated 22 December 2026.</p>
-      <p><strong>On your computer only.</strong> Your settings, your sign-in token and your email are kept in the browser's extension storage. Text size, contrast, letters, spacing and larger buttons send nothing anywhere, also when they are applied automatically.</p>
-      <p><strong>Sent when you ask for it.</strong></p>
-      <table><tr><th>Action</th><th>What is sent</th></tr><tr><td>Press Adapt or Plain language, with plain language turned on</td><td>Up to 15 paragraphs or list items from that page</td></tr><tr><td>Press Explain on a selected word</td><td>The word and its sentence</td></tr><tr><td>Ask a question</td><td>Your question, the text you selected, and the page text</td></tr><tr><td>Create an account, sign in or reset a password</td><td>Your email and password. An email service (Resend) delivers the codes</td></tr></table>
-      <p>This goes to the AdaptAI server you use (by default, your own computer). Page text and questions then go to Google Gemini or Groq, under their own privacy terms. The page address and title are not sent.</p>
-      <p><strong>Do not use plain language or the assistant on private pages</strong>, such as email, banking or health records.</p>
-      <p><strong>What the server keeps.</strong> Your email, a salted hash of your password, and the date you signed up. It also counts how many AI requests you make each day, to share the service fairly. It does not store page text, questions or answers.</p>
-      <p><strong>PDFs</strong> are read on your computer. The file is not uploaded.</p>
-      <p><strong>Reading aloud</strong> uses your browser's voices. Some voices, including several in Chrome, are processed online by the browser's maker.</p>
-      <p><strong>Permissions.</strong> AdaptAI can read and change every website because its job is to change how pages look. It uses that access only for the features above.</p>
-      <p><strong>No tracking.</strong> There are no analytics, ads or third-party scripts.</p>
-      <p><strong>Deleting your data.</strong> Remove the extension to delete what is on your computer. To delete your account and its records, open the AdaptAI menu and press Delete account.</p>
+      <p>AdaptAI is a browser extension that makes web pages easier to read. It is run by the maintainer of the <a href="https://github.com/ArrinPaul/AdaptAI">AdaptAI project on GitHub</a>. This page says what it does with your data, in plain words.</p>
+      <h2>The short version</h2>
+      <ul><li>Changing how pages look happens on your computer. Nothing is sent.</li><li>Text from a page is sent only when you press a button for an AI feature, and only after you agree.</li><li>We do not store page text, questions or answers. We do not store your email address in readable form.</li><li>No ads, no tracking, no selling of data.</li></ul>
+      <h2>What stays on your computer</h2>
+      <p>Your reading settings, your settings for single sites, your sign-in, your email address and your choice about AI are kept in the browser's storage for AdaptAI. PDFs are read on your computer and are not uploaded.</p>
+      <h2>What is sent, and when</h2>
+      <div class="table"><table><tr><th scope="col">When you</th><th scope="col">What is sent</th><th scope="col">Why</th></tr><tr><td>Press Plain language, or Adapt with plain language on</td><td>Up to 15 paragraphs from that page</td><td>To rewrite them</td></tr><tr><td>Press Explain on a word</td><td>The word and its sentence</td><td>To explain it</td></tr><tr><td>Ask a question</td><td>Your question, any text you selected, and the text of the page</td><td>To answer it</td></tr><tr><td>Create an account, sign in, reset a password, download your data or delete your account</td><td>Your email address and password</td><td>To run your account</td></tr></table></div>
+      <p>Each AI request goes to the AdaptAI server and then to one of the AI services below. The address and title of the page are not sent. AdaptAI does not send text from a page that shows a password or card field, but it cannot recognise every private page. Do not use AI features on email, banking, health or other private pages.</p>
+      <h2>Your agreement</h2>
+      <p>The first time you use an AI feature, AdaptAI explains this and asks you to agree. If you do not, everything else still works. To take your agreement back, turn off <strong>Allow AI features</strong> in settings. It takes effect at once.</p>
+      <h2>Who else receives data</h2>
+      <div class="table"><table><tr><th scope="col">Service</th><th scope="col">What it receives</th><th scope="col">Where to read more</th></tr><tr><td>Google Gemini</td><td>The text of an AI request</td><td><a href="https://ai.google.dev/gemini-api/terms">Google's terms</a></td></tr><tr><td>Groq</td><td>The same, when Gemini is not available</td><td><a href="https://console.groq.com/docs/your-data">Groq's data page</a></td></tr><tr><td>Resend</td><td>Your email address, to deliver a code</td><td><a href="https://resend.com/legal/privacy-policy">Resend's privacy policy</a></td></tr></table></div>
+      <p>They do not receive your name or account from us with an AI request. They may process data outside your country, including in the United States. We share data with nobody else, unless the law requires it.</p>
+      <h2>What the server keeps</h2>
+      <div class="table"><table><tr><th scope="col">Data</th><th scope="col">How it is kept</th><th scope="col">For how long</th></tr><tr><td>Email address</td><td>Only as a one-way code that cannot be turned back into the address</td><td>Until you delete your account</td></tr><tr><td>Password</td><td>Only as a salted hash</td><td>Until you delete your account</td></tr><tr><td>Date you signed up, and the terms you accepted</td><td>As they are</td><td>Until you delete your account</td></tr><tr><td>Number of AI requests each day</td><td>A count, without what you asked</td><td>12 months</td></tr><tr><td>Email codes</td><td>Scrambled</td><td>15 minutes, then deleted within a day</td></tr><tr><td>Accounts whose email was never confirmed</td><td>As above</td><td>7 days</td></tr></table></div>
+      <p>Internet addresses are held in memory for up to half an hour to stop password guessing. They are not written down by AdaptAI. The company that hosts the server may keep its own technical logs.</p>
+      <h2>Your rights</h2>
+      <ul><li><strong>See your data:</strong> AdaptAI menu, Account, <strong>Download my data</strong>.</li><li><strong>Delete it:</strong> AdaptAI menu, Account, <strong>Delete account</strong>. It is removed at once.</li><li><strong>Correct it:</strong> to change your email address, delete the account and make a new one.</li><li><strong>Say no:</strong> turn off AI features at any time.</li><li><strong>Complain:</strong> contact us first if you can. You can also complain to your data protection authority. In India that is the Data Protection Board.</li></ul>
+      <h2>Age</h2>
+      <p>Accounts and AI features are for people aged 18 or over. The AI services require it. We do not knowingly keep data about anyone younger, and will delete it if we learn of it. The other reading tools need no account and send nothing.</p>
+      <h2>Security</h2>
+      <p>Connections to the public server use https. The AI keys stay on the server. Access to it is limited to the maintainer. No system is perfectly safe: if a breach affects your data, we will tell you and the authorities as the law requires.</p>
+      <h2>Browser permissions</h2>
+      <p>AdaptAI can read and change every website, because its job is to change how pages look. It uses that access only for the features described here.</p>
+      <p>The use of information received from Google APIs will adhere to the <a href="https://developer.chrome.com/docs/webstore/program-policies/limited-use">Chrome Web Store User Data Policy</a>, including the Limited Use requirements.</p>
+      <h2>Reading aloud</h2>
+      <p>This uses the voices in your browser. Some voices, including several in Chrome, are processed online by the browser's maker.</p>
+      <h2>Running your own server</h2>
+      <p>If you set your own server address, this policy covers the extension only. Whoever runs that server is responsible for it.</p>
+      <h2>Changes and contact</h2>
+      <p>We will change the date above when this policy changes. If we start to send more, or to send it to someone new, AdaptAI will ask you to agree again.</p>
+      <p>To contact us, <a href="https://github.com/ArrinPaul/AdaptAI/issues">open an issue on GitHub</a>. Issues are public, so do not include personal details.</p>
     </main>
+    <footer><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="cookies.html">Cookies</a></footer>
   </div>
 </body>
 </html>

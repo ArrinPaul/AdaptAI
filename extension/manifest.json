@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AdaptAI",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "minimum_chrome_version": "120",
   "description": "Makes web pages and PDFs easier to read: larger text, calm colours, read aloud with word highlighting, and plain language.",
   "permissions": [

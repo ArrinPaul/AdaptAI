@@ -200,6 +200,7 @@ test('popup: create an account through the real backend, sign out, sign in', asy
   await shot(page, 'popup-out');
   await page.fill('#auth-email', 'reader@example.com');
   await page.fill('#auth-password', 'password1');
+  await page.check('#auth-agree');
   await page.click('#auth-signup');
   await page.waitForSelector('#auth-signed-in:not([hidden])');
   await shot(page, 'popup-in');
@@ -213,6 +214,43 @@ test('popup: create an account through the real backend, sign out, sign in', asy
   await page.fill('#auth-password', 'password1');
   await page.click('#auth-login');
   await page.waitForSelector('#auth-signed-in:not([hidden])');
+  await page.close();
+});
+
+test('nothing goes to the AI before the reader agrees, and taking it back stops it', async () => {
+  await setStore({ extensionEnabled: true, autoAdapt: false, userProfile: profile({ cognitive: { simplifyText: true } }) });
+  const page = await open();
+  const before = aiCalls;
+  await adapt(page);
+  await page.locator('#consent').waitFor();
+  await shot(page, 'consent');
+  await page.locator('#consent-no').click();
+  await page.getByText('Nothing was sent').waitFor();
+  assert.equal(aiCalls, before);
+  await page.locator('#plain-btn').click();
+  await page.locator('#consent-yes').click();
+  await page.waitForFunction((t) => document.getElementById('plain').textContent !== t, FIRST);
+  assert.equal(aiCalls, before + 1);
+  assert.ok((await getStore('aiConsent')).aiConsent.date);
+  const settings = await open(`chrome-extension://${id}/profile/profile.html`);
+  await settings.locator('#ai-consent').uncheck();
+  await settings.getByText('Saved', { exact: true }).waitFor();
+  await page.bringToFront(); await page.locator('#assistant-btn').click();
+  await page.locator('#adaptai-assistant-input').fill('Hello?'); await page.locator('#adaptai-assistant-send').click();
+  await page.locator('#consent').waitFor();
+  assert.equal(aiCalls, before + 1);
+  await settings.locator('#ai-consent').check();
+  await settings.getByText('Saved', { exact: true }).waitFor();
+  await settings.close(); await page.close();
+});
+
+test('the toolbar can be made small, and stays small', async () => {
+  const page = await open();
+  await page.locator('#size-btn').click();
+  await page.reload(); await page.locator('#adapt-btn').waitFor();
+  await page.locator('#listen-btn').waitFor({ state: 'hidden' });
+  await page.locator('#size-btn').click();
+  await page.locator('#listen-btn').waitFor();
   await page.close();
 });
 
@@ -356,6 +394,7 @@ test('account: reset a forgotten password, then delete the account', async (t) =
   const page = await open(`chrome-extension://${id}/popup/popup.html`);
   await page.fill('#auth-email', 'reset@example.com');
   await page.fill('#auth-password', 'password1');
+  await page.check('#auth-agree');
   await page.click('#auth-signup');
   await page.click('#auth-logout');
   await page.fill('#auth-email', 'reset@example.com');

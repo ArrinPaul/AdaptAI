@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 const ext = path.join(__dirname, '..', 'extension', 'popup');
 
 function load(store = {}) {
-  const html = fs.readFileSync(path.join(ext, 'popup.html'), 'utf8').replace(/<script[^>]*src[^>]*><\/script>/g, '');
+  const html = fs.readFileSync(path.join(ext, 'popup.html'), 'utf8');
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'https://x.test/' });
   const w = dom.window;
   const sent = [];

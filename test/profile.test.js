@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 const dir = path.join(__dirname, '..', 'extension', 'profile');
 
 test('profile page fills meters and renders recommendations as text, not HTML', () => {
-  const html = fs.readFileSync(path.join(dir, 'profile.html'), 'utf8').replace(/<script[^>]*src[^>]*><\/script>/g, '');
+  const html = fs.readFileSync(path.join(dir, 'profile.html'), 'utf8');
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'https://x.test/' });
   const w = dom.window;
   w.localStorage.setItem('userProfile', JSON.stringify({

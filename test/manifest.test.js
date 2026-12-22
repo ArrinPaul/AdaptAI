@@ -27,3 +27,12 @@ test('no real-looking API keys are tracked', () => {
     assert.ok(!re.test(fs.readFileSync(path.join(ext, '..', f), 'utf8')), `key-like string in ${f}`);
   }
 });
+
+test('extension pages have no inline scripts (blocked by the default MV3 CSP)', () => {
+  const pages = ['popup/popup.html', 'profile/profile.html', 'onboarding/onboarding.html'];
+  for (const f of pages) {
+    const html = fs.readFileSync(path.join(ext, f), 'utf8');
+    assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), `inline <script> in ${f}`);
+    assert.ok(!/\son(click|load|change|submit)=/i.test(html), `inline event handler in ${f}`);
+  }
+});

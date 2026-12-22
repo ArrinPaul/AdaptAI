@@ -103,12 +103,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
 
-  // Bind Navigation Routing for all Popup Links to http://localhost:8080
+  // Popup menu links (extension pages use getURL; the project link opens GitHub)
   const linkMappings = [
-    { id: 'link-landing', url: 'http://localhost:8080/index.html' },
+    { id: 'link-landing', url: 'https://github.com/ArrinPaul/AdaptAI' },
     { id: 'link-onboarding', url: chrome.runtime.getURL('onboarding/onboarding.html') },
-    { id: 'link-profile', url: chrome.runtime.getURL('profile/profile.html') },
-    { id: 'link-demo', url: 'http://localhost:8080/demo/index.html' }
+    { id: 'link-profile', url: chrome.runtime.getURL('profile/profile.html') }
   ];
 
   linkMappings.forEach(item => {

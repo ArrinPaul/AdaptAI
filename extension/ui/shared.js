@@ -18,6 +18,16 @@ function showSample(el, profile) {
   el.style.setProperty('--l', p.visual.lineHeight ?? 1.4);
 }
 
+// Shows the reader's settings on this AdaptAI page itself.
+function applyToPage(profile) {
+  const p = self.AdaptCore.normalizeProfile(profile || {});
+  const root = document.documentElement;
+  root.style.setProperty('--size', Math.min(p.visual.fontScale, 1.6));
+  root.classList.toggle('contrast', p.visual.highContrast);
+  root.classList.toggle('dyslexic', p.cognitive.dyslexicFont);
+  root.classList.toggle('spacing', Boolean(p.visual.lineHeight));
+}
+
 // Shows the keys the browser really assigned. It drops ours without warning when something else uses them.
 async function showShortcuts(container) {
   const commands = await chrome.commands.getAll();

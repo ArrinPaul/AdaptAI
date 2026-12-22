@@ -111,7 +111,12 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   const page = await open(`chrome-extension://${id}/onboarding/onboarding.html`);
   const next = () => page.locator('.step:not([hidden]) .btn-main').click();
   await shot(page, 'setup-1');
-  await page.locator('label', { has: page.locator('[value=scaled_text]') }).click();
+  await page.locator('label', { has: page.locator('[value="1.6"]') }).click();
+  assert.equal(await page.evaluate(() => document.querySelector('.s1').getBoundingClientRect().height > 0 && getComputedStyle(document.body).zoom), '1.6', 'setup itself grows');
+  await page.locator('label', { has: page.locator('[name=contrast][value=high]') }).click();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 9, 11)', 'setup itself changes colour');
+  await shot(page, 'setup-1-chosen');
+  await page.locator('label', { has: page.locator('[name=contrast][value=page]') }).click();
   await next();
   await page.locator('label', { has: page.locator('[value=simplified]') }).click();
   await page.reload();
@@ -122,7 +127,6 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   await next();
   await shot(page, 'setup-4');
   assert.equal(await page.locator('[name=targets]').isChecked(), true, 'slow clicks suggest larger buttons');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#sample p')).fontSize), '24px', 'the preview shows the choices');
   await page.goBack(); assert.equal(await page.locator('#step-3').isVisible(), true, 'the browser Back button works');
   await page.goForward();
   await next();
@@ -131,14 +135,23 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   await page.getByText('Alt+A').waitFor();
   await shot(page, 'setup-5');
   const s = await getStore(['userProfile', 'autoAdapt']);
-  assert.deepEqual([s.userProfile.visual.fontScale, s.userProfile.cognitive.simplifyText, s.userProfile.motor.targetExpansion, s.autoAdapt], [1.5, true, true, true]);
+  assert.deepEqual([s.userProfile.visual.fontScale, s.userProfile.cognitive.simplifyText, s.userProfile.motor.targetExpansion, s.autoAdapt], [1.6, true, true, true]);
+
+  const first = await open();
+  await first.locator('#tip').waitFor();
+  await shot(first, 'first-page');
+  assert.ok((await first.locator('#adapt-btn').boundingBox()).height > 50, 'the toolbar grows with the text');
+  await first.locator('#tip-close').click();
+  await first.reload(); await first.locator('#adapt-btn').waitFor();
+  assert.equal(await first.locator('#tip').isVisible(), false, 'the tip shows once');
+  await first.close();
 
   await page.goto(`chrome-extension://${id}/profile/profile.html`);
   await page.locator('#font-scale').fill('2');
   await page.getByText('Saved', { exact: true }).waitFor();
   await shot(page, 'settings');
   await page.goto(`chrome-extension://${id}/onboarding/onboarding.html`);
-  assert.equal(await page.locator('[value=scaled_text]').isChecked(), true);
+  assert.equal(await page.locator('[value="1.6"]').isChecked(), true);
   await page.goto(`chrome-extension://${id}/onboarding/onboarding.html#4`); await page.reload();
   await next(); await page.locator('#step-5').waitFor();
   assert.equal((await getStore('userProfile')).userProfile.visual.fontScale, 2, 'fine-tuned size is kept');

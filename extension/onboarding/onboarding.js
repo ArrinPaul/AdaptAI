@@ -16,26 +16,28 @@ function showStep() {
   scrollTo(0, 0);
   $(`step-${n}`).querySelector('h1').focus({ preventScroll: true }); // so screen readers announce the new step
   if (n === 3) startMotorTest();
-  if (n === 4) showSample($('sample'), readProfile());
   if (n === 5) showReady();
 }
 
 // ---- Answers ----
 const readAnswers = () => {
   const data = new FormData(form);
-  return { visual: data.get('visual'), cognitive: data.getAll('cognitive'), targets: data.has('targets'), auto: data.has('auto') };
+  return { size: data.get('size'), contrast: data.get('contrast'), cognitive: data.getAll('cognitive'), targets: data.has('targets'), auto: data.has('auto') };
 };
 function fillAnswers(a) {
-  form.elements.visual.value = a.visual;
+  form.elements.size.value = a.size;
+  form.elements.contrast.value = a.contrast;
   form.querySelectorAll('[name=cognitive]').forEach((el) => { el.checked = a.cognitive.includes(el.value); });
   form.elements.targets.checked = a.targets;
   form.elements.auto.checked = a.auto;
 }
+// The settings page allows any size. Setup shows the closest of its three.
+const nearestSize = (scale) => (scale <= 1 ? '1' : scale < 1.45 ? '1.3' : '1.6');
 function answersFrom({ userProfile, autoAdapt }) {
   const p = self.AdaptCore.normalizeProfile(userProfile);
-  const larger = p.visual.fontScale > 1;
   return {
-    visual: larger && p.visual.highContrast ? 'both' : larger ? 'scaled_text' : p.visual.highContrast ? 'high_contrast' : 'standard',
+    size: nearestSize(p.visual.fontScale),
+    contrast: p.visual.highContrast ? 'high' : 'page',
     cognitive: [p.cognitive.dyslexicFont && 'dyslexic', p.visual.lineHeight && 'spacing', p.cognitive.simplifyText && 'simplified'].filter(Boolean),
     targets: p.motor.targetExpansion,
     auto: autoAdapt !== false,
@@ -44,12 +46,11 @@ function answersFrom({ userProfile, autoAdapt }) {
 function readProfile() {
   const a = readAnswers();
   const before = self.AdaptCore.normalizeProfile(saved.userProfile || {});
-  const larger = a.visual === 'scaled_text' || a.visual === 'both';
   return {
     visual: {
-      highContrast: a.visual === 'high_contrast' || a.visual === 'both',
+      highContrast: a.contrast === 'high',
       // Running setup again keeps sizes that were fine-tuned on the settings page.
-      fontScale: larger ? (before.visual.fontScale > 1 ? before.visual.fontScale : 1.5) : 1,
+      fontScale: nearestSize(before.visual.fontScale) === a.size ? before.visual.fontScale : Number(a.size),
       lineHeight: a.cognitive.includes('spacing') ? before.visual.lineHeight ?? 1.8 : null,
     },
     cognitive: { dyslexicFont: a.cognitive.includes('dyslexic'), simplifyText: a.cognitive.includes('simplified') },
@@ -58,14 +59,24 @@ function readProfile() {
   };
 }
 
-form.addEventListener('change', () => {
+// Shows the answers on this page at once, so nobody has to finish setup in text they cannot read.
+function applyHere() {
+  const p = readProfile();
+  applyToPage(p);
+  showSample($('sample'), p);
+  $('sample').style.setProperty('--s', 1); // the page around it is already at this size
+}
+form.addEventListener('change', (e) => {
   sessionStorage.setItem('setup', JSON.stringify(readAnswers()));
-  showSample($('sample'), readProfile());
+  const top = e.target.getBoundingClientRect?.().top;
+  applyHere();
+  // Resizing moves everything: keep the choice just made under the pointer.
+  if (top !== undefined && e.target !== form) scrollBy(0, e.target.getBoundingClientRect().top - top);
 });
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (currentStep() !== 4) { location.hash = currentStep() + 1; return; } // Enter in an earlier step
-  await chrome.storage.local.set({ userProfile: readProfile(), autoAdapt: readAnswers().auto, extensionEnabled: true });
+  await chrome.storage.local.set({ userProfile: readProfile(), autoAdapt: readAnswers().auto, extensionEnabled: true, showTip: true });
   sessionStorage.removeItem('setup');
   location.hash = 5;
 });
@@ -118,6 +129,7 @@ chrome.storage.local.get(['userProfile', 'autoAdapt']).then((stored) => {
   const draft = sessionStorage.getItem('setup');
   if (draft) fillAnswers(JSON.parse(draft));
   else if (stored.userProfile) fillAnswers(answersFrom(stored));
+  applyHere();
   showAccount($('account'));
   showShortcuts($('shortcuts'));
   showStep();

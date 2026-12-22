@@ -8,7 +8,7 @@
   <style>
     .page { max-width: 1040px; margin: 0 auto; padding: 48px 24px; }
     header { display: flex; align-items: center; justify-content: space-between; }
-    #skip-list { padding: 0; list-style: none; }
+    #skip-list, #own-list { padding: 0; list-style: none; }
     #shortcuts { max-width: 480px; }
     .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; margin-top: 40px; align-items: start; }
     h1 { font-size: 32px; }
@@ -32,18 +32,22 @@
 </head>
 <body>
   <div class="page">
-    <header><span class="wordmark">Adapt<span>AI</span></span><a href="../onboarding/onboarding.html">Run setup again</a></header>
+    <header><span class="wordmark" translate="no">Adapt<span>AI</span></span><a href="../onboarding/onboarding.html">Run setup again</a></header>
     <main class="cols">
       <form id="settings-form">
-        <h1>Settings</h1>
-        <label class="set"><span>Adapt every site automatically<small>Plain language still waits for you to ask</small></span><input type="checkbox" class="switch" role="switch" id="auto-adapt"></label>
+        <h1 id="title">Settings</h1>
+        <p class="msg" id="site-note" hidden></p>
+        <label class="set general"><span>Language</span><select id="language"></select></label>
+        <label class="set general"><span>Adapt every site automatically<small>Plain language still waits for you to ask</small></span><input type="checkbox" class="switch" role="switch" id="auto-adapt"></label>
         <h2>Seeing</h2>
-        <label class="set"><span>High contrast<small>Light text on a near-black page</small></span><input type="checkbox" class="switch" role="switch" id="high-contrast"></label>
+        <label class="set"><span>Colours</span><select id="theme"><option value="page">Page colours</option><option value="dark">High contrast</option><option value="yellow">Yellow on black</option><option value="light">Black on white</option><option value="cream">Cream</option><option value="blue">Soft blue</option><option value="green">Soft green</option></select></label>
         <label class="set"><span>Text size <output id="font-scale-out"></output></span><input type="range" id="font-scale" min="1" max="2" step="0.1"></label>
         <label class="set"><span>Line spacing <output id="line-height-out"></output></span><input type="range" id="line-height" min="1.2" max="2.4" step="0.2"></label>
         <h2>Reading</h2>
         <label class="set"><span>Plain language<small>Sends the text of pages you adapt to an AI service. Needs an account, from the AdaptAI menu</small></span><input type="checkbox" class="switch" role="switch" id="simplify"></label>
         <label class="set"><span>OpenDyslexic letters</span><input type="checkbox" class="switch" role="switch" id="dyslexic"></label>
+        <label class="set"><span>AI writes in<small>For plain language, Ask and Explain</small></span><select id="ai-language"></select></label>
+        <label class="set"><span>Explain button<small>Shows when you select a word. The word and its sentence are sent only if you press it</small></span><input type="checkbox" class="switch" role="switch" id="explain"></label>
         <label class="set"><span>Reading voice speed <output id="speech-rate-out"></output></span><input type="range" id="speech-rate" min="0.5" max="2" step="0.1"></label>
         <h2>Clicking</h2>
         <label class="set"><span>Larger buttons<small>Buttons and links get more space around them</small></span><input type="checkbox" class="switch" role="switch" id="targets"></label>
@@ -57,6 +61,8 @@
         <p class="msg" id="save-msg" role="status"></p>
       </div>
     </main>
+    <div class="general">
+    <section id="own-block" hidden><h2>Sites with their own settings</h2><ul id="own-list"></ul></section>
     <section id="skip-block" hidden><h2>Sites left as they are</h2><ul id="skip-list"></ul></section>
     <h2>Keyboard shortcuts</h2>
     <div id="shortcuts"></div>
@@ -68,8 +74,10 @@
       </form>
       <p class="msg" id="server-msg" role="status"></p>
     </details>
+    </div>
   </div>
   <script src="../lib/core.js"></script>
+  <script src="../lib/strings.js"></script>
   <script src="../ui/shared.js"></script>
   <script src="profile.js"></script>
 </body>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF reader</title>
+  <link rel="stylesheet" href="../ui/ui.css">
+  <link rel="stylesheet" href="../styles.css">
+  <style>
+    body { zoom: 1; background: var(--surface); } /* the reading settings size this page, as on any website */
+    header, main, #start { max-width: 720px; margin: 0 auto; padding: 24px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; border-bottom: 1px solid var(--line); }
+    #start { padding-top: 96px; }
+    #start h1 { font-size: 32px; }
+    #start p { margin: 8px 0 24px; }
+    main { padding-bottom: 160px; font-size: 18px; line-height: 1.6; }
+    main h2 { margin: 40px 0 12px; font-size: 26px; }
+    main p { margin: 0 0 20px; }
+    body.over { outline: 4px solid var(--accent); outline-offset: -8px; }
+  </style>
+</head>
+<body>
+  <header><span class="wordmark" translate="no">Adapt<span>AI</span></span><a id="original" hidden>Open the original PDF</a></header>
+  <div id="start">
+    <h1>Read a PDF your way</h1>
+    <p class="msg" id="pdf-msg" role="status">Choose a file, or drop it here. It is read on this computer and is not uploaded.</p>
+    <label class="btn btn-main" for="file">Choose a PDF</label>
+    <input class="sr-only" type="file" id="file" accept="application/pdf,.pdf">
+  </div>
+  <main id="text" hidden></main>
+  <script src="../lib/core.js"></script>
+  <script src="../lib/strings.js"></script>
+  <script src="../ui/shared.js"></script>
+  <script src="layout.js"></script>
+  <script src="reader.js" type="module"></script>
+</body>
+</html>

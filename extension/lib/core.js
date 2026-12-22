@@ -7,6 +7,16 @@
   const MAX_TEXT = 8000;
   const MAX_PARAGRAPHS = 15;
 
+  const THEMES = ['page', 'dark', 'light', 'cream', 'blue', 'green', 'yellow'];
+  // Languages the AI can write in. The key is what is saved, 'same' keeps the page's own language.
+  const LANGUAGES = {
+    en: ['English', 'English'], hi: ['Hindi', 'हिन्दी'], ta: ['Tamil', 'தமிழ்'], te: ['Telugu', 'తెలుగు'], kn: ['Kannada', 'ಕನ್ನಡ'],
+    ml: ['Malayalam', 'മലയാളം'], bn: ['Bengali', 'বাংলা'], mr: ['Marathi', 'मराठी'], gu: ['Gujarati', 'ગુજરાતી'], pa: ['Punjabi', 'ਪੰਜਾਬੀ'],
+    ur: ['Urdu', 'اردو'], es: ['Spanish', 'Español'], fr: ['French', 'Français'], de: ['German', 'Deutsch'], pt: ['Portuguese', 'Português'], ar: ['Arabic', 'العربية'],
+  };
+  const isLanguage = (code) => typeof code === 'string' && Object.hasOwn(LANGUAGES, code);
+  const writeIn = (code) => (isLanguage(code) ? `Write in ${LANGUAGES[code][0]}, whatever language the page is in.` : 'Write in the same language as the page.');
+
   const clamp = (v, min, max, fallback) => {
     const n = Number(v);
     return v !== null && v !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -17,25 +27,32 @@
     if (!p || typeof p !== 'object') p = { visual: { fontScale: 1.2, lineHeight: 1.6 }, cognitive: { simplifyText: true } };
     return {
       visual: {
-        highContrast: p.visual?.highContrast === true,
+        // highContrast is how versions before 1.4 saved the dark theme.
+        theme: THEMES.includes(p.visual?.theme) ? p.visual.theme : p.visual?.highContrast === true ? 'dark' : 'page',
         fontScale: clamp(p.visual?.fontScale, 1, 2, 1),
         lineHeight: clamp(p.visual?.lineHeight, 1.2, 2.4, null), // null: leave the page's own spacing
       },
-      cognitive: { dyslexicFont: p.cognitive?.dyslexicFont === true, simplifyText: p.cognitive?.simplifyText === true },
+      cognitive: { dyslexicFont: p.cognitive?.dyslexicFont === true, simplifyText: p.cognitive?.simplifyText === true, language: isLanguage(p.cognitive?.language) ? p.cognitive.language : 'same' },
       motor: { targetExpansion: p.motor?.targetExpansion === true },
       audio: { speechRate: clamp(p.audio?.speechRate, 0.5, 2, 1) },
+      tools: { explain: p.tools?.explain !== false },
     };
   }
 
+  const THEME_NAMES = { page: 'Page colours', dark: 'High contrast', light: 'Black on white', cream: 'Cream', blue: 'Soft blue', green: 'Soft green', yellow: 'Yellow on black' };
+  // A site can have settings of its own. Otherwise the general ones apply.
+  const profileFor = ({ userProfile, siteSettings }, hostname) => (Object.hasOwn(siteSettings || {}, hostname) ? siteSettings[hostname] : userProfile);
+
+  // [text, value] pairs, so the caller can translate the text.
   function describeProfile(profile) {
     const p = normalizeProfile(profile);
     return [
-      p.visual.highContrast && 'High contrast',
-      p.visual.fontScale > 1 && `${p.visual.fontScale}× text`,
-      p.visual.lineHeight && 'Line spacing',
-      p.cognitive.dyslexicFont && 'OpenDyslexic',
-      p.cognitive.simplifyText && 'Plain language',
-      p.motor.targetExpansion && 'Larger buttons',
+      p.visual.theme !== 'page' && [THEME_NAMES[p.visual.theme]],
+      p.visual.fontScale > 1 && ['{0}× text', p.visual.fontScale],
+      p.visual.lineHeight && ['Line spacing'],
+      p.cognitive.dyslexicFont && ['OpenDyslexic letters'],
+      p.cognitive.simplifyText && ['Plain language'],
+      p.motor.targetExpansion && ['Larger buttons'],
     ].filter(Boolean);
   }
 
@@ -66,12 +83,13 @@
     return out;
   }
 
-  function buildRewritePrompt(paragraphs) {
+  function buildRewritePrompt(paragraphs, language) {
     return {
       systemInstruction: `You rewrite web page paragraphs in plain language for people who find dense text hard to read.
 The input is a JSON array of paragraphs. Rewrite each one in short, direct sentences.
 Keep every fact, name and number. Do not summarise, add information or add labels.
 Keep the wording of names and key terms so links on them still match.
+${writeIn(language)}
 ${UNTRUSTED}
 Reply with JSON only: {"paragraphs": ["one rewritten string per input paragraph, in the same order"]}`,
       userContent: fence(JSON.stringify(paragraphs)),
@@ -88,13 +106,22 @@ Reply with JSON only: {"paragraphs": ["one rewritten string per input paragraph,
     return list.map((s) => s.trim());
   }
 
-  function buildAskPrompt(question, selectedText, pageText) {
+  function buildAskPrompt(question, selectedText, pageText, language) {
     return {
-      systemInstruction: `You are a reading assistant. Answer the question about the web page in short, clear sentences. Reply in plain text without markdown. If the page does not say, say so.
+      systemInstruction: `You are a reading assistant. Answer the question about the web page in short, clear sentences. Reply in plain text without markdown. If the page does not say, say so. ${isLanguage(language) ? writeIn(language) : 'Answer in the language of the question.'}
 ${UNTRUSTED}`,
       userContent: `Question: ${capText(question, 500)}\n${selectedText ? `The reader selected:\n${fence(capText(selectedText, 1000))}\n` : ''}Page:\n${fence(pageText)}`,
     };
   }
 
-  return { MAX_PARAGRAPHS, MAX_TEXT, normalizeProfile, describeProfile, shouldAutoAdapt, capText, fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt };
+  function buildExplainPrompt(word, sentence, language) {
+    return {
+      systemInstruction: `Explain what the word or phrase means in this sentence, for someone who finds reading hard.
+Use one or two short sentences and everyday words. Then give one short example sentence on a new line. Reply in plain text without markdown or headings. ${writeIn(language)}
+${UNTRUSTED}`,
+      userContent: `Word or phrase:\n${fence(capText(word, 80))}\nSentence:\n${fence(capText(sentence, 600))}`,
+    };
+  }
+
+  return { THEMES, THEME_NAMES, LANGUAGES, profileFor, buildExplainPrompt, MAX_PARAGRAPHS, MAX_TEXT, normalizeProfile, describeProfile, shouldAutoAdapt, capText, fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt };
 });

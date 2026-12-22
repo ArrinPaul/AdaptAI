@@ -18,6 +18,7 @@ function load(html, { reply, profile = { cognitive: { simplifyText: true } } } =
     storage: { local: { get: async () => ({ userProfile: profile }) }, onChanged: { addListener() {} } },
   };
   w.eval(read('lib/core.js'));
+  w.eval(read('lib/strings.js'));
   w.eval(read('content.js'));
   return { w, d: w.document, sent, toggle: () => listeners[0]({ action: 'toggle_adapt' }, null, () => {}) };
 }
@@ -25,7 +26,7 @@ function load(html, { reply, profile = { cognitive: { simplifyText: true } } } =
 test('page text is not sent anywhere unless plain language is on', async () => {
   const { sent, d, toggle } = load(`<p>${LONG}</p>`, { profile: { visual: { highContrast: true } }, reply: () => ({ ok: true }) });
   toggle(); await tick();
-  assert.equal(d.documentElement.dataset.adaptai, 'on dark');
+  assert.equal(d.documentElement.dataset.adaptai, 'on themed theme-dark');
   assert.deepEqual(sent, []);
 });
 

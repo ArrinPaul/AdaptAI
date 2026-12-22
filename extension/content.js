@@ -3,7 +3,8 @@
 if (!self.adaptaiIsRunning?.()) {
 self.adaptaiIsRunning = () => Boolean(chrome.runtime?.id);
 
-const { normalizeProfile, shouldAutoAdapt, fitParagraphs, MAX_PARAGRAPHS } = self.AdaptCore;
+const { normalizeProfile, profileFor, shouldAutoAdapt, fitParagraphs, MAX_PARAGRAPHS, THEMES, THEME_NAMES } = self.AdaptCore;
+let t = self.AdaptStrings.translator();
 const HOST_ID = 'adaptai-widget-host';
 
 // ---------------------------------------------------------------
@@ -34,7 +35,9 @@ const textOf = (el) => el.textContent.trim().replace(/\s+/g, ' ');
 
 // Puts new text in a paragraph and re-links any original link whose words are still there.
 function replaceText(el, text) {
-  originals.push({ el, nodes: [...el.childNodes] });
+  originals.push({ el, nodes: [...el.childNodes], dir: el.getAttribute('dir'), lang: el.getAttribute('lang') });
+  el.dir = 'auto'; // the new text may be in another language
+  if (profile.cognitive.language !== 'same') el.lang = profile.cognitive.language;
   const parts = [];
   let rest = text;
   for (const link of el.querySelectorAll('a[href]')) {
@@ -64,8 +67,9 @@ function markBackgrounds(top) {
 let flags = [];      // what is on now, e.g. ['on', 'dark', 'scale']
 let sizes = {};      // CSS variables that go with the flags
 let repairs = 0;
+let focusRefresh = null;
 let changed = new Set(); // elements whose class changed, waiting to be checked
-const themed = () => flags.includes('dark') || flags.includes('light');
+const themed = () => flags.includes('themed');
 
 const isLoading = () => document.readyState === 'loading';
 // While the page loads its colours are not known yet, so a theme covers everything instead of flashing.
@@ -92,6 +96,9 @@ const watcher = new MutationObserver((changes) => {
     showFlags();
     return;
   }
+  if (focusOn && !focusRefresh && changes.some((c) => c.addedNodes.length)) {
+    focusRefresh = setTimeout(() => { focusRefresh = null; if (focusOn) markFocus(); }, 500);
+  }
   if (!themed() || isLoading()) return;
   for (const { type, target, addedNodes } of changes) {
     if (type === 'attributes') {
@@ -113,19 +120,23 @@ function applySettings() {
   const p = profile;
   flags = ['on'];
   sizes = {};
-  if (p.visual.highContrast) flags.push('dark');
+  if (focusOn) flags.push('focus');
+  if (p.visual.theme !== 'page') flags.push('themed', `theme-${p.visual.theme}`);
   if (p.visual.fontScale > 1) { flags.push('scale'); sizes['--adaptai-scale'] = p.visual.fontScale; }
   if (p.visual.lineHeight) { flags.push('lines'); sizes['--adaptai-lines'] = p.visual.lineHeight; }
   if (p.cognitive.dyslexicFont) flags.push('font');
   if (p.motor.targetExpansion) flags.push('targets');
-  if (automatic && flags.length === 1) { flags = []; adapted = false; automatic = false; } // nothing to change
+  if (automatic && flags.filter((x) => x !== 'focus').length === 1) { flags = focusOn ? ['focus'] : []; adapted = false; automatic = false; } // nothing to change
   showFlags();
   updateToolbar();
 }
 
 function restoreText() {
   run++; // a rewrite still on its way is no longer wanted
-  for (const { el, nodes } of originals) el.replaceChildren(...nodes);
+  for (const { el, nodes, dir, lang } of originals) {
+    el.replaceChildren(...nodes);
+    for (const [name, value] of [['dir', dir], ['lang', lang]]) if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
+  }
   originals = [];
 }
 
@@ -136,16 +147,18 @@ function restorePage() {
   flags = [];
   sizes = {};
   showFlags();
-  window.speechSynthesis?.cancel();
+  stopSpeech();
+  setFocus(false);
   setStatus('');
   updateToolbar();
 }
 
-const SETTINGS = ['extensionEnabled', 'autoAdapt', 'skipSites', 'userProfile'];
+const SETTINGS = ['extensionEnabled', 'autoAdapt', 'skipSites', 'userProfile', 'siteSettings', 'language'];
 async function loadSettings() {
-  if (!chrome.runtime?.id) { setStatus('AdaptAI was updated. Reload this page to use it'); return { enabled: false, auto: false }; }
+  if (!chrome.runtime?.id) { setStatus(t('AdaptAI was updated. Reload this page to use it')); return { enabled: false, auto: false }; }
   const stored = await chrome.storage.local.get(SETTINGS);
-  profile = normalizeProfile(stored.userProfile);
+  profile = normalizeProfile(profileFor(stored, location.hostname));
+  t = self.AdaptStrings.translator(stored.language);
   return { enabled: stored.extensionEnabled !== false, auto: shouldAutoAdapt(stored, location.hostname) };
 }
 
@@ -161,7 +174,7 @@ async function toggleAdapt() {
     const wasAutomatic = automatic;
     dismissed = true;
     restorePage();
-    if (wasAutomatic) setStatus('To always leave this site as it is, open the AdaptAI menu', 6000);
+    if (wasAutomatic) setStatus(t('To always leave this site as it is, open the AdaptAI menu'), 6000);
     return;
   }
   if (!(await loadSettings()).enabled) return;
@@ -175,64 +188,263 @@ async function toggleAdapt() {
 async function rewritePage() {
   const targets = getTargets();
   const paragraphs = fitParagraphs(targets.map(textOf));
-  if (!paragraphs.length) { setStatus('No long paragraphs found to rewrite', 4000); return; }
+  if (!paragraphs.length) { setStatus(t('No long paragraphs found to rewrite'), 4000); return; }
   const thisRun = ++run;
-  const key = JSON.stringify(paragraphs);
+  const { language } = profile.cognitive;
+  const key = JSON.stringify([language, paragraphs]);
   if (lastRewrite?.key !== key) {
-    setStatus('Rewriting in plain language');
-    const reply = await send({ action: 'rewrite', paragraphs });
+    setStatus(t('Rewriting in plain language'));
+    const reply = await send({ action: 'rewrite', paragraphs, language });
     if (thisRun !== run) return;
-    if (!reply.ok) { setStatus(`Text not rewritten. ${reply.error}`, 8000); return; }
+    if (!reply.ok) { setStatus(`${t('Text not rewritten.')} ${t(reply.error)}`, 8000); return; }
     lastRewrite = { key, paragraphs: reply.paragraphs };
   }
   lastRewrite.paragraphs.forEach((text, i) => { if (text) replaceText(targets[i], text); });
-  setStatus('Rewritten by AI. Restore shows the original', 6000);
+  setStatus(t('Rewritten by AI. Restore shows the original'), 6000);
   updateToolbar();
 }
 
-// Page colours, dark colours, light colours, and back.
-function cycleTheme() {
-  const now = flags.find((f) => f === 'dark' || f === 'light');
-  const next = { undefined: 'dark', dark: 'light', light: null }[now];
-  flags = flags.filter((f) => f !== now);
-  if (next) flags.push(next);
+// A quick change for this page only. The settings page changes it for good.
+function setTheme(theme) {
+  flags = flags.filter((f) => !f.startsWith('theme'));
+  if (theme !== 'page') flags.push('themed', `theme-${theme}`);
   showFlags();
-  setStatus({ dark: 'Dark colours', light: 'Light colours' }[next] || 'Page colours', 2000);
+  updateToolbar();
 }
+const currentTheme = () => flags.find((f) => f.startsWith('theme-'))?.slice(6) || 'page';
 
 // Never rejects: { ok: true, ... } or { ok: false, error }.
 async function send(message) {
   try { return await chrome.runtime.sendMessage(message) || { ok: false, error: 'No reply' }; }
-  catch { return { ok: false, error: 'AdaptAI was updated. Reload this page' }; }
+  catch { return { ok: false, error: 'AdaptAI was updated. Reload this page to use it' }; }
 }
 
 // ---------------------------------------------------------------
-// Reading aloud: the selection, or the text on the page as it is now
+// Finding the article, and focus mode
+// ---------------------------------------------------------------
+const BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, dt, dd, figcaption';
+const paragraphText = (el) => [...el.querySelectorAll('p')].reduce((n, p) => n + p.textContent.length, 0);
+
+// The element that holds the article, or null when the page does not have one.
+function findArticle() {
+  const options = [...document.querySelectorAll('article, main, [role="main"]')].map((el) => [el, paragraphText(el)]);
+  const [best] = options.sort((a, b) => b[1] - a[1]);
+  if (!best || best[1] < 400) return null;
+  // Prefer the smallest one that still holds nearly all of the text.
+  return options.filter(([, n]) => n >= best[1] * 0.9).at(-1)[0];
+}
+function getReadable(limit = Infinity) {
+  const found = [];
+  for (const el of (findArticle() || document.body).querySelectorAll(BLOCKS)) {
+    if (found.length >= limit) break;
+    if (el.closest('nav, footer, aside, [aria-hidden="true"], [data-adaptai-hide]') || el.querySelector(BLOCKS)) continue;
+    if (el.textContent.trim().length > 1 && isVisible(el)) found.push(el);
+  }
+  return found;
+}
+
+let focusOn = false;
+let focusBlocks = [];
+let focusTimer;
+const CLUTTER = 'aside, nav, [role="complementary"], [role="navigation"], [role="banner"], ins.adsbygoogle, iframe[id*="google_ads"], [id^="div-gpt-ad"], [class~="ad"], [class~="ads"], [class~="advert"]';
+
+function setFocus(on) {
+  focusOn = on;
+  for (const name of ['hide', 'dim']) document.querySelectorAll(`[data-adaptai-${name}]`).forEach((el) => el.removeAttribute(`data-adaptai-${name}`));
+  focusBlocks = [];
+  flags = flags.filter((f) => f !== 'focus');
+  if (on) {
+    markFocus();
+    flags.push('focus');
+  }
+  showFlags();
+  updateToolbar();
+}
+function markFocus() {
+  const article = findArticle();
+  if (article) {
+    // Everything beside the article, at each level up to the page itself.
+    for (let el = article; el && el !== document.body; el = el.parentElement) {
+      for (const other of el.parentElement?.children || []) {
+        if (other !== el && other.id !== HOST_ID && !other.matches('script, style, link, dialog')) other.setAttribute('data-adaptai-hide', '');
+      }
+    }
+    article.querySelectorAll(CLUTTER).forEach((el) => el.setAttribute('data-adaptai-hide', ''));
+  }
+  focusBlocks = getReadable();
+  focusOnMiddle();
+}
+function focusBlock(current) {
+  for (const el of focusBlocks) el.toggleAttribute('data-adaptai-dim', el !== current);
+}
+// The paragraph nearest the middle of the window. Works with a mouse wheel, a keyboard or touch.
+function focusOnMiddle() {
+  const middle = window.innerHeight * 0.4;
+  let best = null, distance = Infinity;
+  for (const el of focusBlocks) {
+    const { top, bottom } = el.getBoundingClientRect();
+    const d = top > middle ? top - middle : bottom < middle ? middle - bottom : 0;
+    if (d < distance) { best = el; distance = d; }
+  }
+  focusBlock(best);
+}
+window.addEventListener('scroll', () => {
+  if (!focusOn || speech === 'playing' || focusTimer) return;
+  focusTimer = setTimeout(() => { focusTimer = null; if (focusOn) focusOnMiddle(); }, 80);
+}, { passive: true });
+document.addEventListener('pointerover', (e) => {
+  if (!focusOn || speech === 'playing') return;
+  const el = focusBlocks.find((b) => b.contains(e.target));
+  if (el) focusBlock(el);
+}, { passive: true });
+
+// ---------------------------------------------------------------
+// Reading aloud, with the current word highlighted
 // ---------------------------------------------------------------
 let speech = 'idle'; // idle | playing | paused
+let speechRun = 0;   // goes up when reading stops, so late events from the old run are ignored
 function setSpeech(state) { speech = state; updateToolbar(); }
+
+// The text of an element (or the selected part of it), and a way back from a position in it to the page.
+function mapText(container, selection) {
+  const parts = [];
+  let text = '';
+  const walk = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode;
+    if (node.parentElement.closest('script, style, noscript') || (selection && !selection.intersectsNode(node))) continue;
+    const from = selection && node === selection.startContainer ? selection.startOffset : 0;
+    const to = selection && node === selection.endContainer ? selection.endOffset : node.length;
+    if (to <= from) continue;
+    parts.push({ node, from, start: text.length, end: text.length + to - from });
+    text += node.data.slice(from, to);
+  }
+  const place = (i, isEnd) => {
+    const p = parts.find((x) => (isEnd ? i <= x.end : i < x.end)) || parts.at(-1);
+    return [p.node, Math.min(p.from + i - p.start, p.node.length)];
+  };
+  return {
+    text,
+    range(start, end) {
+      const r = document.createRange();
+      r.setStart(...place(start, false));
+      r.setEnd(...place(end, true));
+      return r;
+    },
+  };
+}
+function highlight(name, range) {
+  if (typeof Highlight === 'undefined') return; // older browsers read aloud without highlighting
+  if (range) CSS.highlights.set(name, new Highlight(range)); else CSS.highlights.delete(name);
+}
+
+function stopSpeech() {
+  speechRun++;
+  window.speechSynthesis?.cancel();
+  highlight('adaptai-line');
+  highlight('adaptai-word');
+  setSpeech('idle');
+}
+
+// Voices on this computer report each word as they speak it. Online voices often do not.
+function pickVoice(lang) {
+  const base = lang.slice(0, 2).toLowerCase();
+  const voices = window.speechSynthesis.getVoices().filter((v) => v.lang.slice(0, 2).toLowerCase() === base);
+  return voices.find((v) => v.localService) || voices[0] || null;
+}
 
 async function toggleSpeech() {
   const synth = window.speechSynthesis;
-  if (!synth) { setStatus('This browser cannot read aloud', 4000); return; }
+  if (!synth) { setStatus(t('This browser cannot read aloud'), 4000); return; }
   if (speech === 'playing') { synth.pause(); setSpeech('paused'); return; }
   if (speech === 'paused') { synth.resume(); setSpeech('playing'); return; }
 
-  const selected = window.getSelection().toString().trim();
-  const parts = selected ? [selected] : getTargets().map(textOf);
-  if (!parts.length) { setStatus('No text found to read', 4000); return; }
+  const selection = window.getSelection();
+  const range = selection.rangeCount && selection.toString().trim() ? selection.getRangeAt(0) : null;
+  const around = range && (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement);
+  // Start from the paragraph on screen, not from the top of a page that is already half read.
+  let blocks = range ? [around] : getReadable();
+  if (!range) {
+    const first = blocks.findIndex((el) => el.getBoundingClientRect().bottom > 0);
+    blocks = blocks.slice(Math.max(first, 0));
+  }
+  const items = blocks.map((el) => ({ el, map: mapText(el, range) })).filter(({ map }) => map.text.trim());
+  if (!items.length) { setStatus(t('No text found to read'), 4000); return; }
+
   await loadSettings();
-  const rate = profile.audio.speechRate;
   synth.cancel();
+  const thisRun = ++speechRun;
   setSpeech('playing');
-  // One utterance per paragraph: Chrome cuts off a single long one.
-  parts.forEach((part, i) => {
-    const u = new SpeechSynthesisUtterance(part);
-    u.rate = rate;
-    if (i === parts.length - 1) u.onend = () => setSpeech('idle');
-    u.onerror = () => setSpeech('idle');
+  const speakNext = (i) => {
+    if (thisRun !== speechRun) return;
+    if (i === items.length) { stopSpeech(); return; }
+    const { el, map } = items[i];
+    const u = new SpeechSynthesisUtterance(map.text);
+    u.rate = profile.audio.speechRate;
+    u.lang = el.closest('[lang]')?.lang || document.documentElement.lang || navigator.language;
+    u.voice = pickVoice(u.lang);
+    u.onstart = () => {
+      if (thisRun !== speechRun) return;
+      highlight('adaptai-line', map.range(0, map.text.length));
+      if (focusOn) focusBlock(el);
+      const { top, bottom } = el.getBoundingClientRect();
+      if (top < 0 || bottom > window.innerHeight - 100) {
+        el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      }
+    };
+    u.onboundary = (e) => {
+      if (thisRun !== speechRun || e.name !== 'word') return;
+      const length = e.charLength || map.text.slice(e.charIndex).match(/^\S*/)[0].length;
+      if (length) highlight('adaptai-word', map.range(e.charIndex, e.charIndex + length));
+    };
+    u.onend = () => { highlight('adaptai-word'); speakNext(i + 1); };
+    u.onerror = () => { if (thisRun === speechRun) { stopSpeech(); setStatus(t('This browser has no voice for this language'), 5000); } };
     synth.speak(u);
-  });
+  };
+  speakNext(0);
+}
+window.addEventListener('pagehide', () => window.speechSynthesis?.cancel());
+
+// ---------------------------------------------------------------
+// Explaining a selected word
+// ---------------------------------------------------------------
+let explainTimer;
+function selectedWord() {
+  if (!profile.tools.explain || !ui) return null;
+  const selection = window.getSelection();
+  const word = selection.toString().trim();
+  if (!word || word.length > 40 || word.split(/\s+/).length > 3 || !/\p{L}/u.test(word)) return null;
+  const at = selection.anchorNode?.nodeType === 1 ? selection.anchorNode : selection.anchorNode?.parentElement;
+  if (!at || at.closest('input, textarea, [contenteditable="true"]') || at.closest(`#${HOST_ID}`)) return null;
+  const block = at.closest(`${BLOCKS}, td, th, div`) || at;
+  return { word, sentence: textOf(block).slice(0, 600), rect: selection.getRangeAt(0).getBoundingClientRect() };
+}
+document.addEventListener('selectionchange', () => {
+  clearTimeout(explainTimer);
+  explainTimer = setTimeout(() => {
+    if (!ui || !ui.explainCard.hidden) return;
+    const found = selectedWord();
+    ui.explain.hidden = !found;
+    if (found) placeNear(ui.explain, found.rect);
+  }, 300);
+});
+function placeNear(el, rect) {
+  el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px`;
+  const below = rect.bottom + 8;
+  if (below > window.innerHeight - 220) { el.style.top = 'auto'; el.style.bottom = `${window.innerHeight - rect.top + 8}px`; }
+  else { el.style.bottom = 'auto'; el.style.top = `${below}px`; }
+}
+async function explainWord() {
+  const found = selectedWord();
+  if (!found) return;
+  ui.explain.hidden = true;
+  ui.explainWord.textContent = found.word;
+  ui.explainText.textContent = t('Looking it up');
+  ui.explainCard.hidden = false;
+  placeNear(ui.explainCard, found.rect);
+  ui.explainClose.focus();
+  const reply = await send({ action: 'explain', word: found.word, sentence: found.sentence, language: profile.cognitive.language });
+  if (ui) ui.explainText.textContent = reply.ok ? reply.text : t(reply.error);
 }
 
 // ---------------------------------------------------------------
@@ -242,6 +454,8 @@ const icon = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</s
 const ICONS = {
   listen: icon('<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>'),
   contrast: icon('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>'),
+  focus: icon('<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><path d="M8 12h8"/>'),
+  stop: icon('<rect x="6" y="6" width="12" height="12" rx="1"/>'),
   ask: icon('<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.5A8 8 0 1 1 21 12z"/>'),
   close: icon('<path d="M6 6l12 12M18 6 6 18"/>'),
   send: icon('<path d="M12 19V5M6 11l6-6 6 6"/>'),
@@ -253,7 +467,7 @@ const WIDGET_CSS = `
 * { box-sizing: border-box; margin: 0; font: inherit; letter-spacing: normal; }
 [hidden] { display: none !important; }
 .wrap { zoom: var(--size, 1); position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw / var(--size, 1) - 32px); font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); text-align: left; }
-.bar, .panel, .status { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(10,14,24,.16); }
+.bar, .panel, .status, .card, .themes { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(10,14,24,.16); }
 .bar { flex-wrap: wrap; justify-content: flex-end; display: flex; gap: 4px; padding: 4px; border-radius: 12px; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; transition: background-color .12s ease-out; }
 button:hover { background: var(--raised); }
@@ -285,7 +499,16 @@ textarea { flex: 1; min-height: 40px; max-height: 120px; padding: 8px 12px; resi
 textarea::placeholder { color: var(--ink-2); opacity: 1; }
 .go { background: var(--accent); color: var(--on-accent); }
 .go:hover { background: var(--accent); opacity: .9; }
-@media (max-width: 420px) { .bar .label { display: none; } }
+.themes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px; border-radius: 12px; }
+.themes button { justify-content: flex-start; }
+.swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--edge); border-radius: 6px; font-weight: 700; font-size: 14px; }
+.pop { position: fixed; z-index: 2147483647; font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); }
+#explain-btn { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 2px 8px rgba(10,14,24,.3); }
+.card { width: 320px; max-width: calc(100vw - 16px); padding: 8px 8px 16px 16px; border-radius: 12px; text-align: left; }
+.card div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card b { font-weight: 700; overflow-wrap: anywhere; }
+.card p { white-space: pre-wrap; padding-right: 8px; }
+@media (max-width: 760px) { .bar .label { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 `;
 
@@ -323,19 +546,28 @@ function mountToolbar() {
       </section>
       <section class="tip" id="tip" aria-label="How to use AdaptAI" hidden><p id="tip-text"></p><button id="tip-close">Got it</button></section>
       <div class="status" id="status" role="status" hidden></div>
+      <div class="themes" id="themes" role="group" aria-label="Colours for this page" hidden>${THEMES.map((name) => `<button data-theme="${name}"><span class="swatch" aria-hidden="true">Aa</span>${THEME_NAMES[name]}</button>`).join('')}</div>
       <div class="bar" role="toolbar" aria-label="AdaptAI">
         <button class="main" id="adapt-btn" aria-pressed="false">Adapt</button>
         <button id="plain-btn" hidden>Plain language</button>
         <button id="listen-btn" aria-label="Listen">${ICONS.listen}<span class="label">Listen</span></button>
-        <button id="theme-btn" aria-label="Colours">${ICONS.contrast}<span class="label">Colours</span></button>
+        <button class="icon" id="stop-btn" aria-label="Stop" hidden>${ICONS.stop}</button>
+        <button id="focus-btn" aria-label="Focus" aria-pressed="false">${ICONS.focus}<span class="label">Focus</span></button>
+        <button id="theme-btn" aria-label="Colours" aria-expanded="false">${ICONS.contrast}<span class="label">Colours</span></button>
         <button id="assistant-btn" aria-label="Ask" aria-expanded="false">${ICONS.ask}<span class="label">Ask</span></button>
       </div>
-    </div>`;
+    </div>
+    <button class="pop" id="explain-btn" hidden>Explain</button>
+    <section class="pop card" id="explain-card" aria-label="Meaning" hidden><div><b id="explain-word"></b><button class="icon" id="explain-close" aria-label="Close">${ICONS.close}</button></div><p id="explain-text" aria-live="polite" dir="auto"></p></section>`;
+  const SWATCHES = { page: 'transparent;color:inherit', dark: '#09090b;color:#f4f4f5', light: '#fff;color:#09090b', cream: '#fbf3e0;color:#2b2620', blue: '#e3eefb;color:#16243a', green: '#e2f1e4;color:#17291b', yellow: '#000;color:#ffe600' };
+  shadow.querySelectorAll('[data-theme]').forEach((b) => { b.firstElementChild.style.cssText = `background:${SWATCHES[b.dataset.theme]}`; });
   document.body.append(host);
   const $ = (id) => shadow.getElementById(id);
   ui = {
     host, panel: $('panel'), log: $('log'), intro: $('intro'), quote: $('quote'), status: $('status'),
-    adapt: $('adapt-btn'), plain: $('plain-btn'), tip: $('tip'), tipText: $('tip-text'), listen: $('listen-btn'), assistant: $('assistant-btn'),
+    adapt: $('adapt-btn'), plain: $('plain-btn'), tip: $('tip'), tipText: $('tip-text'),
+    stop: $('stop-btn'), focus: $('focus-btn'), theme: $('theme-btn'), themes: $('themes'), shadow,
+    explain: $('explain-btn'), explainCard: $('explain-card'), explainWord: $('explain-word'), explainText: $('explain-text'), explainClose: $('explain-close'), listen: $('listen-btn'), assistant: $('assistant-btn'),
     input: $('adaptai-assistant-input'), send: $('adaptai-assistant-send'),
   };
   ui.adapt.addEventListener('click', toggleAdapt);
@@ -343,17 +575,35 @@ function mountToolbar() {
   $('tip-close').addEventListener('click', () => { chrome.storage.local.remove('showTip'); ui.tip.hidden = true; ui.adapt.focus(); });
   ui.listen.addEventListener('click', toggleSpeech);
   showTip();
-  $('theme-btn').addEventListener('click', cycleTheme);
+  ui.stop.addEventListener('click', () => { stopSpeech(); ui.listen.focus(); });
+  ui.focus.addEventListener('click', () => {
+    setFocus(!focusOn);
+    setStatus(focusOn ? t('Scroll, or point at a paragraph, to move the focus') : '', 5000);
+  });
+  const toggleThemes = () => {
+    ui.themes.hidden = !ui.themes.hidden;
+    ui.theme.setAttribute('aria-expanded', String(!ui.themes.hidden));
+  };
+  ui.theme.addEventListener('click', toggleThemes);
+  ui.themes.addEventListener('click', (e) => { const b = e.target.closest('[data-theme]'); if (b) setTheme(b.dataset.theme); });
+  ui.explain.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the word selected
+  ui.explain.addEventListener('click', explainWord);
+  ui.explainClose.addEventListener('click', () => { ui.explainCard.hidden = true; });
   ui.assistant.addEventListener('click', toggleAssistant);
   $('close-btn').addEventListener('click', toggleAssistant);
   ui.send.addEventListener('click', () => ask(ui.input.value));
-  ui.intro.addEventListener('click', (e) => { const b = e.target.closest('[data-ask]'); if (b) ask(b.dataset.ask); });
+  ui.intro.addEventListener('click', (e) => { const b = e.target.closest('[data-ask]'); if (b) ask(t(b.dataset.ask)); });
   // Keep typing here from triggering the page's own keyboard shortcuts.
   for (const type of ['keydown', 'keypress', 'keyup']) shadow.addEventListener(type, (e) => e.stopPropagation());
   shadow.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !ui.panel.hidden) toggleAssistant();
+    if (e.key === 'Escape') {
+      if (!ui.explainCard.hidden) ui.explainCard.hidden = true;
+      else if (!ui.themes.hidden) { toggleThemes(); ui.theme.focus(); }
+      else if (!ui.panel.hidden) toggleAssistant();
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target === ui.input) { e.preventDefault(); ask(ui.input.value); }
   });
+  self.AdaptStrings.translateTree(shadow, t);
   updateToolbar();
 }
 
@@ -361,8 +611,8 @@ async function showTip() {
   const { showTip: show } = await chrome.storage.local.get('showTip');
   if (!show || !ui) return;
   ui.tipText.textContent = adapted
-    ? 'This page now uses your settings. Restore shows the original, and Ask answers questions about the page.'
-    : 'Press Adapt to use your settings on this page. Press it again to go back.';
+    ? t('This page now uses your settings. Restore shows the original, and Ask answers questions about the page.')
+    : t('Press Adapt to use your settings on this page. Press it again to go back.');
   ui.tip.hidden = false;
 }
 
@@ -376,10 +626,14 @@ function unmountToolbar() {
 function updateToolbar() {
   if (!ui) return;
   ui.host.style.setProperty('--size', Math.min(profile.visual.fontScale, 1.4)); // the toolbar must be readable too
-  ui.adapt.textContent = adapted ? 'Restore' : 'Adapt';
+  ui.adapt.textContent = adapted ? t('Restore') : t('Adapt');
   ui.adapt.setAttribute('aria-pressed', String(adapted));
   ui.plain.hidden = !(adapted && profile.cognitive.simplifyText && !originals.length);
-  const label = { idle: 'Listen', playing: 'Pause', paused: 'Resume' }[speech];
+  ui.stop.hidden = speech === 'idle';
+  ui.focus.setAttribute('aria-pressed', String(focusOn));
+  const theme = currentTheme();
+  ui.themes.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === theme)));
+  const label = t({ idle: 'Listen', playing: 'Pause', paused: 'Resume' }[speech]);
   ui.listen.querySelector('.label').textContent = label;
   ui.listen.setAttribute('aria-label', label);
 }
@@ -412,6 +666,7 @@ async function ask(question) {
   const add = (cls, text) => {
     const el = document.createElement('p');
     el.className = cls;
+    el.dir = 'auto';
     el.textContent = text;
     ui.log.append(el);
     ui.log.scrollTop = ui.log.scrollHeight;
@@ -421,10 +676,10 @@ async function ask(question) {
   ui.input.value = '';
   ui.input.focus(); // the button that was pressed may be gone now
   add('q', question);
-  const answer = add('a wait', 'Reading the page');
-  const reply = await send({ action: 'ask', question, selectedText, pageText: getTargets().map(textOf).join('\n') });
+  const answer = add('a wait', t('Reading the page'));
+  const reply = await send({ action: 'ask', question, selectedText, language: profile.cognitive.language, pageText: getReadable().map(textOf).join('\n').slice(0, 9000) });
   answer.className = reply.ok ? 'a' : 'a err';
-  answer.textContent = reply.ok ? reply.text : reply.error;
+  answer.textContent = reply.ok ? reply.text : t(reply.error);
   asking = false;
   if (ui) ui.log.scrollTop = ui.log.scrollHeight;
 }
@@ -432,18 +687,21 @@ async function ask(question) {
 // ---------------------------------------------------------------
 // Start, and messages from the popup and shortcuts
 // ---------------------------------------------------------------
+const isPdf = document.contentType === 'application/pdf';
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+  if (isPdf && request.action !== 'get_state') { send({ action: 'open_pdf', url: location.href }); sendResponse({ ok: true }); return; }
   if (request.action === 'toggle_adapt') { mountToolbar(); toggleAdapt(); sendResponse({ ok: true }); }
   if (request.action === 'toggle_assistant') { mountToolbar(); toggleAssistant(); sendResponse({ ok: true }); }
-  if (request.action === 'get_state') sendResponse({ adapted });
+  if (request.action === 'get_state') sendResponse({ adapted, pdf: isPdf });
 });
 
 // Settings changed in the popup or the settings page: show them here at once.
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'local' && changes.showTip && !changes.showTip.newValue && ui) ui.tip.hidden = true; // closed in another tab
   if (area !== 'local' || !SETTINGS.some((k) => changes[k])) return;
-  if (changes.extensionEnabled) { if (changes.extensionEnabled.newValue === false) unmountToolbar(); else start(); return; }
+  if (changes.extensionEnabled && !isPdf) { if (changes.extensionEnabled.newValue === false) unmountToolbar(); else start(); return; }
   if (changes.autoAdapt || changes.skipSites) dismissed = false;
+  if (changes.language && ui) { await loadSettings(); ui.host.remove(); ui = null; mountToolbar(); }
   const { enabled, auto } = await loadSettings();
   if (!enabled) return;
   if (automatic && !auto) restorePage();
@@ -466,5 +724,5 @@ async function start() {
   else ready();
   if (document.readyState !== 'complete') window.addEventListener('load', showFlags, { once: true }); // late stylesheets
 }
-if (document.documentElement?.localName === 'html') start();
+if (document.documentElement?.localName === 'html' && !isPdf) start();
 }

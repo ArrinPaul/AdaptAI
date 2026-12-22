@@ -1,11 +1,12 @@
 :root {
-  --bg: #09090b;
-  --card-bg: #121215;
-  --card-border: #27272a;
-  --card-hover: #18181b;
+  --accent: #2dd4bf;
+  --bg: #0b0d10;
+  --card-bg: #161a21;
+  --card-border: #262c36;
+  --card-hover: #1b2028;
   --text-bright: #ffffff;
-  --text-muted: #a1a1aa;
-  --text-dim: #71717a;
+  --text-muted: #a8b0bc;
+  --text-dim: #8791a0;
   --spring: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -87,8 +88,8 @@ body {
   font-size: 11px;
   font-weight: 600;
   border-radius: 8px;
-  background: #18181b !important;
-  color: #a1a1aa !important;
+  background: #1b2028 !important;
+  color: #a8b0bc !important;
   border: 1px solid var(--card-border) !important;
   transition: all 0.2s var(--spring);
   text-transform: uppercase;
@@ -96,9 +97,9 @@ body {
 }
 
 .step.active {
-  background: #ffffff !important;
-  color: #09090b !important;
-  border-color: #ffffff !important;
+  background: #2dd4bf !important;
+  color: #0b0d10 !important;
+  border-color: #2dd4bf !important;
   box-shadow: 0 4px 12px rgba(255, 255, 255, 0.15);
 }
 
@@ -112,7 +113,7 @@ body {
 
 .test-desc {
   font-size: 13px;
-  color: #a1a1aa !important;
+  color: #a8b0bc !important;
   margin-bottom: 20px;
 }
 
@@ -127,7 +128,7 @@ body {
 }
 
 .sample-box {
-  background: #18181b !important;
+  background: #1b2028 !important;
   border: 1px solid var(--card-border) !important;
   border-radius: 8px;
   padding: 16px;
@@ -137,18 +138,18 @@ body {
 }
 
 .test-option:hover .sample-box {
-  border-color: #a1a1aa !important;
-  background: #27272a !important;
+  border-color: #a8b0bc !important;
+  background: #262c36 !important;
 }
 
 .test-option input:checked + .sample-box {
-  border-color: #ffffff !important;
-  background: #27272a !important;
+  border-color: #2dd4bf !important;
+  background: #262c36 !important;
   box-shadow: 0 4px 14px rgba(255, 255, 255, 0.1);
 }
 
 .sample-standard {
-  color: #a1a1aa !important;
+  color: #a8b0bc !important;
   font-size: 12px !important;
 }
 
@@ -178,8 +179,8 @@ body {
 }
 
 .target-btn {
-  background: #18181b !important;
-  border: 1px dashed #a1a1aa !important;
+  background: #1b2028 !important;
+  border: 1px dashed #a8b0bc !important;
   border-radius: 8px;
   padding: 24px;
   width: 100%;
@@ -192,20 +193,20 @@ body {
 }
 
 .target-btn:hover {
-  border-color: #ffffff !important;
-  background: #27272a !important;
+  border-color: #2dd4bf !important;
+  background: #262c36 !important;
 }
 
 .score-badge {
   font-size: 12px;
-  color: #71717a !important;
+  color: #8791a0 !important;
   text-align: center;
 }
 
 .submit-btn {
   width: 100%;
-  background: #ffffff !important;
-  color: #09090b !important;
+  background: #2dd4bf !important;
+  color: #0b0d10 !important;
   border: none;
   padding: 12px;
   border-radius: 8px;
@@ -230,7 +231,7 @@ body {
 .secondary-btn {
   background: transparent !important;
   border: 1px solid var(--card-border) !important;
-  color: #a1a1aa !important;
+  color: #a8b0bc !important;
   padding: 12px 20px;
   border-radius: 8px;
   font-size: 12px;
@@ -241,7 +242,7 @@ body {
 
 .secondary-btn:hover {
   color: #ffffff !important;
-  border-color: #a1a1aa !important;
+  border-color: #a8b0bc !important;
 }
 
 .btn-row {
@@ -271,7 +272,7 @@ body {
 
 .persona-details {
   font-size: 13px;
-  color: #a1a1aa !important;
+  color: #a8b0bc !important;
   margin-bottom: 20px;
   line-height: 1.5;
 }
@@ -291,7 +292,7 @@ body {
 .score-label {
   display: block;
   font-size: 10px;
-  color: #71717a !important;
+  color: #8791a0 !important;
   text-transform: uppercase;
 }
 
@@ -305,7 +306,7 @@ body {
 
 #success-message {
   border: 1px solid var(--card-border) !important;
-  background: #121215 !important;
+  background: #161a21 !important;
   color: #ffffff !important;
   padding: 12px;
   border-radius: 8px;
@@ -313,4 +314,10 @@ body {
   text-align: center;
   margin-top: 16px;
   display: none;
+}
+
+/* shared polish: visible keyboard focus and reduced motion (this is an accessibility product) */
+:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

@@ -147,6 +147,36 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+
+  // ---- Account (sign in / sign up through the background worker) ----
+  const $ = (id) => document.getElementById(id);
+  function renderAuth() {
+    chrome.storage.local.get(['authToken', 'authEmail'], (res) => {
+      const signedIn = Boolean(res.authToken);
+      $('auth-signed-in').hidden = !signedIn;
+      $('auth-signed-out').hidden = signedIn;
+      $('auth-who').textContent = signedIn ? 'Signed in as ' + (res.authEmail || '') : '';
+    });
+  }
+  function authMsg(text, isError) {
+    $('auth-msg').textContent = text;
+    $('auth-msg').classList.toggle('error', Boolean(isError));
+  }
+  function submitAuth(action) {
+    const email = $('auth-email').value.trim();
+    const password = $('auth-password').value;
+    if (!email || password.length < 8) { authMsg('Enter an email and a password of 8+ characters.', true); return; }
+    authMsg('Working...');
+    chrome.runtime.sendMessage({ action, email, password }, (r) => {
+      if (chrome.runtime.lastError || !r) { authMsg('Could not reach the extension. Try again.', true); return; }
+      if (r.status === 'success') { $('auth-password').value = ''; authMsg(''); renderAuth(); }
+      else authMsg(r.message || 'Something went wrong.', true);
+    });
+  }
+  $('auth-login').addEventListener('click', () => submitAuth('auth_login'));
+  $('auth-signup').addEventListener('click', () => submitAuth('auth_signup'));
+  $('auth-logout').addEventListener('click', () => chrome.runtime.sendMessage({ action: 'auth_logout' }, renderAuth));
+  renderAuth();
 });
 
 

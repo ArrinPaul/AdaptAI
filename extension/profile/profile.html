@@ -9,12 +9,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #09090b;
-      --card-bg: #121215;
-      --card-border: #27272a;
-      --text-bright: #fafafa;
-      --text-muted: #a1a1aa;
-      --text-dim: #71717a;
+  --accent: #2dd4bf;
+      --bg: #0b0d10;
+      --card-bg: #161a21;
+      --card-border: #262c36;
+      --text-bright: #f3f5f7;
+      --text-muted: #a8b0bc;
+      --text-dim: #8791a0;
       --spring: cubic-bezier(0.16, 1, 0.3, 1);
     }
 
@@ -167,7 +168,13 @@
     }
 
     .btn-secondary:hover { color: var(--text-bright); border-color: var(--text-muted); }
-  </style>
+  
+/* shared polish: visible keyboard focus and reduced motion (this is an accessibility product) */
+:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+</style>
 </head>
 <body>
   <div class="container">
@@ -209,7 +216,7 @@
         <div class="card-title">AI Personalization Recommendations</div>
         <ul id="recommendations-list" style="list-style: none; padding: 0; margin-top: 12px; display: flex; flex-direction: column; gap: 10px;">
           <li style="font-size: 13px; color: var(--text-muted); line-height: 1.5; background: rgba(255,255,255,0.03); padding: 10px 14px; border-radius: 6px; border: 1px solid var(--card-border);">
-            • Enforce Dark Zinc High-Contrast background (#09090b) and white text hierarchy.
+            • Enforce Dark Zinc High-Contrast background (#0b0d10) and white text hierarchy.
           </li>
           <li style="font-size: 13px; color: var(--text-muted); line-height: 1.5; background: rgba(255,255,255,0.03); padding: 10px 14px; border-radius: 6px; border: 1px solid var(--card-border);">
             • Apply 1.5x typography font scaling and expanded paragraph line spacing.

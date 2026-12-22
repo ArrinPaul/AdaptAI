@@ -64,35 +64,30 @@ AI is optional and used in one place: rewriting paragraphs. It tries Google Gemi
 
 ## Quickstart
 
-Prerequisites: Google Chrome (or another Chromium browser) and, optionally, a [Gemini API key](https://aistudio.google.com/) and a [Groq API key](https://console.groq.com/).
+Prerequisites: Node 20+, Google Chrome (or another Chromium browser), and a [Gemini API key](https://aistudio.google.com/) and/or a [Groq API key](https://console.groq.com/) for the backend.
 
 ```bash
 git clone https://github.com/ArrinPaul/AdaptAI.git
 cd AdaptAI
+npm ci
 ```
 
-**1. Create your key file (required).** The service worker imports `extension/env.js`, which is deliberately not in the repository. Without the file the extension will not load. Copy the template and fill in your keys, or leave the placeholders to run without AI:
+**1. Start the backend.** It holds your AI keys, so the extension never does. Copy `.env.example`, fill it in, export the variables, then run:
 
 ```bash
-cp extension/env.example.js extension/env.js
+npm start        # listens on http://localhost:8787
 ```
+
+`TOKEN_SECRET` is required (16+ random characters). With no AI keys the extension still works using built-in styles and a rule-based rewrite.
 
 **2. Load the extension.**
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and choose the `extension/` folder.
 3. A setup tab opens on first install. Pick your preferences and save.
-4. Open any article, then press `Ctrl+Shift+A` or click the toolbar icon.
+4. Open the toolbar popup, create an account (needed for AI features), then press `Ctrl+Shift+A` on any article.
 
-After changing `env.js`, press the reload icon on the extension card in `chrome://extensions`.
-
-**3. Optional: serve the repo for the popup links.** The toolbar popup's menu (landing page, profile editor, demo) opens pages from `http://localhost:8080/`, so those links only work while the repository root is served on that port:
-
-```bash
-python -m http.server 8080      # run from the repository root
-```
-
-The onboarding page opens by itself on install, and the profile editor is also reachable at `chrome-extension://<your-extension-id>/profile/profile.html` without a server.
+To use a deployed backend instead of localhost, set `backendUrl` in extension storage.
 
 The repository root also has two static pages you can open in a browser: `index.html` (a landing page) and `demo/index.html` (a simulation of the adaptations on sample text).
 
@@ -171,17 +166,12 @@ AdaptAI/
 
 - **Your profile stays on your device**, in `chrome.storage.local`.
 - **Page text is sent to Gemini or Groq** when you adapt a page with AI rewriting turned on. Do not use it on pages with private content.
-- **Your API keys are readable by anyone who has the extension.** They are loaded from `env.js` into the extension itself, and Gemini calls put the key in the request URL. Use throwaway or restricted keys, and do not publish a built copy with real keys.
+- **API keys live only on the backend**, never in the extension. Calls need a signed-in account and are limited to 30 per minute per user.
 - **Broad permissions.** The extension runs on all sites (`<all_urls>`) so it can adapt any page.
 
 ## Testing
 
-There is no automated test runner. The code includes two self-check suites you run by hand:
-
-- Content script: open a page with the extension loaded, then run `window.__runTrackATests()` in the page console.
-- Service worker: open the service worker console from `chrome://extensions` and run `runTrackBTests()`.
-
-The `extension/demo/index.html` page is a controlled page for checking the adaptations visually.
+Run `npm test` (Node test runner plus jsdom). It covers the pure logic, the content script and popup DOM behaviour, the manifest, and the backend (auth, rate limit, CORS). CI runs the same on every pull request.
 
 ## Project status
 

@@ -13,9 +13,30 @@ const EXT = path.join(__dirname, '..', 'extension');
 const SHOTS = process.env.SHOTS; // optional folder for screenshots
 const FIRST = 'The committee, which met on Tuesday, approved the budget; the vote was unanimous.';
 const PAGE = `<!doctype html><title>Article</title><body style="background:#fff;color:#222"><main><h1>Council news</h1>
-<p id="plain">${FIRST}</p>
+<i id="icon" style="display:block;width:16px;height:16px;background:#222;mask-image:linear-gradient(#000,#000)"></i>
+<p id="plain" style="line-height:18px">${FIRST}</p>
 <p id="linked">The <a id="link" href="/report">annual report</a> was published in the spring by the finance office.</p>
+<div style="background:#fff"><table style="background:linear-gradient(#fff,#eee);color:#333"><tr><td>Opening hours</td></tr></table><span style="color:#444">Closed on Sunday</span></div>
 <button id="b" style="padding:0">Go</button></main></body>`;
+
+// Lowest text contrast ratio on the page, measured against the background really painted behind the text.
+const worstContrast = (page) => page.evaluate(() => {
+  const rgba = (s) => (s.match(/[\d.]+/g) || []).map(Number);
+  const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  let worst = { ratio: 99 };
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const el = walk.currentNode.parentElement;
+    if (!walk.currentNode.textContent.trim() || el.closest('script, style, noscript, svg') || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    let b = el;
+    while (b && (rgba(getComputedStyle(b).backgroundColor)[3] ?? 1) === 0 && !getComputedStyle(b).backgroundImage.includes('gradient')) b = b.parentElement;
+    const bg = b && getComputedStyle(b).backgroundImage.includes('gradient') ? [255, 255, 255] : rgba(b ? getComputedStyle(b).backgroundColor : '255 255 255').slice(0, 3);
+    const [x, y] = [lum(rgba(getComputedStyle(el).color).slice(0, 3)), lum(bg)].sort((p, q) => q - p);
+    const ratio = (x + 0.05) / (y + 0.05);
+    if (ratio < worst.ratio) worst = { ratio, text: walk.currentNode.textContent.trim().slice(0, 40), tag: el.tagName };
+  }
+  return worst;
+});
 
 let ctx, sw, id, site, api, base, aiCalls = 0;
 
@@ -53,7 +74,7 @@ test.before(async () => {
     return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
   };
   api = createApp({ env: { TOKEN_SECRET: 'e2e-secret-1234567890', GEMINI_API_KEY: 'x' }, usersFile: path.join(dir, 'users.db'), fetchImpl });
-  await new Promise((r) => api.listen(8787, r));
+  await new Promise((r) => api.listen(0, '127.0.0.1', r));
 
   ctx = await chromium.launchPersistentContext(path.join(dir, 'profile'), {
     channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 },
@@ -62,6 +83,7 @@ test.before(async () => {
   ctx.setDefaultTimeout(5000);
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   id = new URL(sw.url()).host;
+  await setStore({ backendUrl: `http://127.0.0.1:${api.address().port}` });
 });
 test.after(async () => { await ctx?.close(); site?.close(); api?.close(); api?.closeAllConnections?.(); });
 
@@ -121,6 +143,7 @@ test('adapt rewrites text, keeps links, then restores at once without another AI
   assert.equal(await page.textContent('#linked'), 'The finance office published the annual report in spring.');
   assert.equal(await page.getAttribute('#linked a', 'href'), '/report', 'the link must survive the rewrite');
   assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('plain')).fontSize), '24px');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('plain')).lineHeight), '36px', 'enlarged lines must not overlap');
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(255, 255, 255)', 'larger text must not force dark mode');
   await shot(page, 'adapted');
   const before = aiCalls;
@@ -137,9 +160,26 @@ test('high contrast, dyslexia font and larger targets all take effect', async ()
   const page = await open();
   await adapt(page); await adapted(page);
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 9, 11)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('icon')).backgroundColor), 'rgb(244, 244, 245)', 'mask icons must stay visible');
   assert.ok(await page.evaluate(async () => (await document.fonts.load('16px OpenDyslexic')).length > 0), 'font must really load');
   assert.ok((await page.locator('#b').boundingBox()).height >= 44);
+  await page.evaluate(() => document.querySelector('main').insertAdjacentHTML('beforeend', '<div style="background:#fff;color:#555">Added later</div>'));
+  await page.waitForTimeout(50);
+  const worst = await worstContrast(page);
+  assert.ok(worst.ratio >= 7, `unreadable text: ${JSON.stringify(worst)}`);
   await shot(page, 'high-contrast');
+  await adapt(page); await adapted(page, false);
+  assert.equal(await page.locator('[data-adaptai-bg]').count(), 0, 'restore leaves nothing behind');
+  await page.close();
+});
+
+test('toolbar and settings survive a page that rebuilds itself', async () => {
+  const page = await open();
+  await adapt(page); await adapted(page);
+  await page.evaluate(() => { const copy = document.documentElement.cloneNode(true); copy.removeAttribute('data-adaptai'); copy.removeAttribute('style'); copy.querySelector('#adaptai-widget-host').remove(); document.documentElement.replaceWith(copy); });
+  await adapted(page);
+  await page.locator('#adapt-btn').click();
+  await adapted(page, false);
   await page.close();
 });
 

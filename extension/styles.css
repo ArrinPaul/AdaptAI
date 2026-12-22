@@ -8,31 +8,30 @@
 html[data-adaptai~="dark"] { --adaptai-bg: #09090b; --adaptai-text: #f4f4f5; --adaptai-link: #93c5fd; color-scheme: dark; }
 html[data-adaptai~="light"] { --adaptai-bg: #ffffff; --adaptai-text: #09090b; --adaptai-link: #1d4ed8; color-scheme: light; }
 
+/* content.js marks every element that paints its own background, whatever its tag. */
 html:is([data-adaptai~="dark"], [data-adaptai~="light"]),
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :is(body, main, article, section, header, footer, nav, aside) {
-  background-color: var(--adaptai-bg) !important;
+html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :is(body, [data-adaptai-bg]) { background-color: var(--adaptai-bg) !important; }
+html:is([data-adaptai~="dark"], [data-adaptai~="light"]) [data-adaptai-bg="gradient"] { background-image: none !important; }
+html:is([data-adaptai~="dark"], [data-adaptai~="light"]) [data-adaptai-bg="icon"] { background-color: var(--adaptai-text) !important; }
+html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :not(svg, svg *) {
   color: var(--adaptai-text) !important;
+  -webkit-text-fill-color: currentcolor !important;
+  border-color: color-mix(in srgb, var(--adaptai-text) 45%, transparent) !important;
+  text-shadow: none !important;
 }
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :is(p, h1, h2, h3, h4, h5, h6, li, dt, dd, span, label, td, th, b, strong, i, em, blockquote, figcaption) {
-  background-color: transparent !important;
-  color: var(--adaptai-text) !important;
-}
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :is(a, a *) {
-  background-color: transparent !important;
-  color: var(--adaptai-link) !important;
-  text-decoration: underline !important;
-}
+html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :is(a[href], a[href] :not(svg, svg *)) { color: var(--adaptai-link) !important; }
+html:is([data-adaptai~="dark"], [data-adaptai~="light"]) a[href] { text-decoration: underline !important; }
 
 /* Text */
 html[data-adaptai~="font"] :is(body, p, h1, h2, h3, h4, h5, h6, li, dt, dd, a, label, td, th, blockquote, button, input, textarea) {
   font-family: 'OpenDyslexic', sans-serif !important;
 }
-html[data-adaptai~="lines"] :is(p, li, dt, dd, blockquote, td, th) { line-height: var(--adaptai-lines) !important; }
-html[data-adaptai~="scale"] :is(p, li, dt, dd, blockquote) { font-size: calc(1rem * var(--adaptai-scale)) !important; }
+html[data-adaptai~="scale"] :is(p, li, dt, dd, blockquote) { font-size: calc(1rem * var(--adaptai-scale)) !important; line-height: 1.5 !important; }
 html[data-adaptai~="scale"] h1 { font-size: calc(2rem * var(--adaptai-scale)) !important; line-height: 1.2 !important; }
 html[data-adaptai~="scale"] h2 { font-size: calc(1.5rem * var(--adaptai-scale)) !important; line-height: 1.25 !important; }
 html[data-adaptai~="scale"] h3 { font-size: calc(1.25rem * var(--adaptai-scale)) !important; line-height: 1.3 !important; }
 html[data-adaptai~="scale"] :is(h4, h5, h6) { font-size: calc(1.1rem * var(--adaptai-scale)) !important; line-height: 1.3 !important; }
+html[data-adaptai~="lines"] :is(p, li, dt, dd, blockquote, td, th) { line-height: var(--adaptai-lines) !important; }
 
 /* Larger click targets. Never sets display, so hidden buttons stay hidden. */
 html[data-adaptai~="targets"] :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], select) {

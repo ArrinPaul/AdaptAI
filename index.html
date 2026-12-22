@@ -9,13 +9,14 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #09090b;
-      --card-bg: #121215;
-      --card-border: #27272a;
-      --card-hover: #18181b;
-      --text-bright: #fafafa;
-      --text-muted: #a1a1aa;
-      --text-dim: #71717a;
+  --accent: #2dd4bf;
+      --bg: #0b0d10;
+      --card-bg: #161a21;
+      --card-border: #262c36;
+      --card-hover: #1b2028;
+      --text-bright: #f3f5f7;
+      --text-muted: #a8b0bc;
+      --text-dim: #8791a0;
       --accent-white: #ffffff;
       --spring: cubic-bezier(0.16, 1, 0.3, 1);
     }
@@ -95,9 +96,9 @@
     }
 
     .btn-nav-cta {
-      background: #ffffff !important;
-      color: #09090b !important;
-      -webkit-text-fill-color: #09090b !important;
+      background: #2dd4bf !important;
+      color: #0b0d10 !important;
+      -webkit-text-fill-color: #0b0d10 !important;
       text-decoration: none;
       padding: 10px 18px;
       border-radius: 6px;
@@ -175,8 +176,8 @@
     }
 
     .btn-hero-primary {
-      background: #ffffff !important;
-      color: #09090b !important;
+      background: #2dd4bf !important;
+      color: #0b0d10 !important;
       text-decoration: none;
       padding: 12px 24px;
       border-radius: 6px;
@@ -337,7 +338,13 @@
       font-size: 12px;
       margin-top: 80px;
     }
-  </style>
+  
+/* shared polish: visible keyboard focus and reduced motion (this is an accessibility product) */
+:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+</style>
 </head>
 <body>
 
@@ -348,9 +355,9 @@
       <span class="brand-badge">Manifest V3</span>
     </div>
     <div class="nav-actions">
-      <a href="http://localhost:8080/extension/profile/profile.html" class="nav-link">Preferences</a>
-      <a href="http://localhost:8080/extension/onboarding/onboarding.html" class="nav-link">Assessment</a>
-      <a href="http://localhost:8080/demo/index.html" class="btn-nav-cta">Launch Workbench</a>
+      <a href="https://github.com/ArrinPaul/AdaptAI#readme" class="nav-link">Docs</a>
+      <a href="https://github.com/ArrinPaul/AdaptAI" class="nav-link">GitHub</a>
+      <a href="demo/index.html" class="btn-nav-cta">Launch Workbench</a>
     </div>
   </nav>
 
@@ -367,8 +374,8 @@
     </p>
 
     <div class="hero-ctas" style="display: flex; gap: 16px; justify-content: center;">
-      <a href="http://localhost:8080/extension/onboarding/onboarding.html" class="btn-hero-primary" style="padding: 14px 28px; font-size: 13px;">Start Assessment</a>
-      <a href="http://localhost:8080/demo/index.html" class="btn-hero-secondary" style="padding: 14px 28px; font-size: 13px;">Open Workbench</a>
+      <a href="https://github.com/ArrinPaul/AdaptAI#quickstart" class="btn-hero-primary" style="padding: 14px 28px; font-size: 13px;">Install the extension</a>
+      <a href="demo/index.html" class="btn-hero-secondary" style="padding: 14px 28px; font-size: 13px;">Open Workbench</a>
     </div>
   </section>
 
@@ -401,18 +408,18 @@
       <div style="flex: 1.2; min-width: 320px; background: #000000; border: 1px solid var(--card-border); border-radius: 10px; padding: 28px; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);">
         <div style="font-weight: 700; font-size: 15px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between;">
           <span style="display: flex; align-items: center; gap: 8px;">
-            <span style="width: 8px; height: 8px; background: #fafafa; border-radius: 2px;"></span>
+            <span style="width: 8px; height: 8px; background: #f3f5f7; border-radius: 2px;"></span>
             AdaptAI Assistant
           </span>
           <span style="font-size: 11px; color: #34d399; font-weight: 600; background: rgba(52, 211, 153, 0.1); padding: 4px 10px; border-radius: 9999px;">● Active Context</span>
         </div>
-        <div style="background: #121215; border: 1px solid var(--card-border); border-radius: 6px; padding: 12px 16px; font-size: 12px; color: var(--text-muted); margin-bottom: 14px; line-height: 1.5;">
+        <div style="background: #161a21; border: 1px solid var(--card-border); border-radius: 6px; padding: 12px 16px; font-size: 12px; color: var(--text-muted); margin-bottom: 14px; line-height: 1.5;">
           📌 Selected Text: "Hyper-scaled cloud architecture deployments..."
         </div>
-        <div style="background: #18181b; padding: 12px 16px; border-radius: 8px; font-size: 13px; margin-bottom: 10px; text-align: right; color: var(--text-bright); font-weight: 500;">
+        <div style="background: #1b2028; padding: 12px 16px; border-radius: 8px; font-size: 13px; margin-bottom: 10px; text-align: right; color: var(--text-bright); font-weight: 500;">
           Summarize this section cleanly.
         </div>
-        <div style="background: #27272a; padding: 14px 18px; border-radius: 8px; font-size: 13px; line-height: 1.5; color: var(--text-bright);">
+        <div style="background: #262c36; padding: 14px 18px; border-radius: 8px; font-size: 13px; line-height: 1.5; color: var(--text-bright);">
           ⚡ Cloud software optimizations boosted performance by 14% this quarter.
         </div>
       </div>

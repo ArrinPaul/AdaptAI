@@ -9,12 +9,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #09090b;
-      --card-bg: #121215;
-      --card-border: #27272a;
-      --text-bright: #fafafa;
-      --text-muted: #a1a1aa;
-      --text-dim: #71717a;
+  --accent: #2dd4bf;
+      --bg: #0b0d10;
+      --card-bg: #161a21;
+      --card-border: #262c36;
+      --text-bright: #f3f5f7;
+      --text-muted: #a8b0bc;
+      --text-dim: #8791a0;
       --status-active: #22c55e;
       --status-disabled: #ef4444;
       --spring: cubic-bezier(0.16, 1, 0.3, 1);
@@ -165,8 +166,8 @@
     }
 
     .btn-adapt-now {
-      background: var(--text-bright);
-      color: var(--bg);
+      background: var(--accent);
+      color: #04201c;
       border: none;
       width: 100%;
       padding: 13px;
@@ -176,13 +177,13 @@
       cursor: pointer;
       transition: all 0.25s var(--spring);
       margin-bottom: 20px;
-      box-shadow: 0 4px 14px rgba(255, 255, 255, 0.15);
+      box-shadow: 0 4px 14px rgba(45, 212, 191, 0.25);
     }
 
     .btn-adapt-now:hover {
       opacity: 0.9;
       transform: translateY(-2px);
-      box-shadow: 0 6px 20px rgba(255, 255, 255, 0.25);
+      box-shadow: 0 6px 20px rgba(45, 212, 191, 0.35);
     }
 
     .menu-list {
@@ -210,6 +211,23 @@
     .arrow-icon {
       font-size: 11px;
     }
+  
+/* shared polish: visible keyboard focus and reduced motion (this is an accessibility product) */
+:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+    .auth-card { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 10px; padding: 14px; margin-bottom: 16px; }
+    .auth-card h2 { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 10px; }
+    .auth-card input { width: 100%; background: var(--bg); color: var(--text-bright); border: 1px solid var(--card-border); border-radius: 6px; padding: 9px 10px; font-size: 13px; margin-bottom: 8px; user-select: text; }
+    .auth-row { display: flex; gap: 8px; }
+    .auth-row button, .auth-out { flex: 1; background: transparent; color: var(--text-bright); border: 1px solid var(--card-border); border-radius: 6px; padding: 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .auth-row button:first-child { background: var(--accent); color: #04201c; border-color: var(--accent); }
+    .auth-msg { font-size: 12px; color: var(--text-muted); margin-top: 8px; min-height: 16px; }
+    .auth-msg.error { color: #f87171; }
+    .auth-who { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; word-break: break-all; }
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   </style>
 
 
@@ -236,6 +254,25 @@
       <span class="slider"></span>
     </label>
   </div>
+
+  <section class="auth-card" id="auth-card" aria-label="Account">
+    <div id="auth-signed-out">
+      <h2>Sign in to use AI features</h2>
+      <label for="auth-email" class="sr-only">Email</label>
+      <input id="auth-email" type="email" autocomplete="email" placeholder="Email">
+      <label for="auth-password" class="sr-only">Password</label>
+      <input id="auth-password" type="password" autocomplete="current-password" placeholder="Password (8+ characters)">
+      <div class="auth-row">
+        <button type="button" id="auth-login">Sign in</button>
+        <button type="button" id="auth-signup">Create account</button>
+      </div>
+    </div>
+    <div id="auth-signed-in" hidden>
+      <div class="auth-who" id="auth-who"></div>
+      <button type="button" class="auth-out" id="auth-logout">Sign out</button>
+    </div>
+    <div class="auth-msg" id="auth-msg" role="status" aria-live="polite"></div>
+  </section>
 
   <div class="persona-banner" id="persona-banner">
     <div class="persona-title">Active Profile</div>

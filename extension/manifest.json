@@ -1,15 +1,19 @@
 {
   "manifest_version": 3,
   "name": "AdaptAI",
-  "version": "1.0",
-  "description": "The web adapts to you. AI-powered accessibility transformations.",
+  "version": "1.1.0",
+  "minimum_chrome_version": "120",
+  "description": "Makes web pages easier to read: larger text, high contrast, OpenDyslexic, bigger buttons and plain-language rewriting.",
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://localhost:8787/*"
   ],
   "background": {
-    "service_worker": "background.js",
-    "type": "module"
+    "service_worker": "background.js"
   },
   "content_scripts": [
     {
@@ -25,8 +29,18 @@
       ]
     }
   ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "fonts/*.woff2"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ],
   "action": {
-    "default_title": "Adapt this page",
+    "default_title": "AdaptAI",
     "default_popup": "popup/popup.html"
   },
   "commands": {
@@ -35,14 +49,14 @@
         "default": "Ctrl+Shift+A",
         "mac": "Command+Shift+A"
       },
-      "description": "Trigger the AI adaptation layer"
+      "description": "Adapt or restore this page"
     },
     "activate_ai_assistant": {
       "suggested_key": {
         "default": "Ctrl+Shift+U",
         "mac": "Command+Shift+U"
       },
-      "description": "Activate the Floating AI Assistant Panel"
+      "description": "Open the reading assistant"
     }
   }
 }

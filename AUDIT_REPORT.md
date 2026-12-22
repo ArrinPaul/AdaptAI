@@ -2,6 +2,10 @@
 
 Branch: `audit/initial-report`. Date: 2026-12-22. No code was changed except this file.
 
+> **Status, 2026-12-22.** This is the original report, kept as a record. Everything in it is fixed except rotating the keys (1), which only the owner can do.
+> Two findings were wrong. Finding 12 said `scripting` was unused, but the popup used it, so the permission is back. Finding 4 said any page could trigger the AI, but only the reader can.
+> The report also missed bugs that browser tests found later: settings could not be changed, the click test did nothing, setup ended on a missing page, choosing larger text forced dark mode, and the offline rewrite broke grammar.
+
 **What this repo does:** AdaptAI is a Chrome extension (Manifest V3) that restyles and rewrites web pages for accessibility. It uses Gemini, with Groq as a backup, plus a landing page (`index.html`) and a demo page. There is **no backend, no login, no database, no tests runner, no CI, no package.json**. Load assumed: one user per browser, but the extension runs on every site they visit.
 
 ## Must fix

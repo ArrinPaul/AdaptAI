@@ -1,161 +1,78 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AdaptAI — Assessment & Persona Setup</title>
-  <link rel="stylesheet" href="onboarding.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up AdaptAI</title>
+  <link rel="stylesheet" href="../ui/ui.css">
+  <style>
+    main { max-width: 640px; margin: 0 auto; padding: 48px 24px; }
+    #progress { margin-top: 40px; color: var(--ink-2); }
+    h1 { margin-top: 4px; font-size: 32px; }
+    h1:focus { outline: none; }
+    .hint { margin-top: 8px; color: var(--ink-2); }
+    fieldset { display: grid; gap: 12px; margin-top: 24px; padding: 0; border: 0; min-width: 0; }
+    .option { display: flex; gap: 16px; align-items: flex-start; padding: 16px 20px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
+    .option:hover { border-color: var(--ink); }
+    .option input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); }
+    .option:has(:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+    .option:has(:checked) b { background: var(--mark); color: var(--on-mark); box-shadow: 0 0 0 3px var(--mark); border-radius: 1px; }
+    .option span { display: block; margin-top: 4px; }
+    .big { font-size: 24px; line-height: 1.5; }
+    .contrast { padding: 8px 12px; border-radius: 4px; background: #09090b; color: #f4f4f5; }
+    .dyslexic { font-family: 'OpenDyslexic', sans-serif; }
+    .area { position: relative; height: 240px; margin-top: 24px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); }
+    #motor-target-btn { position: absolute; left: 45%; top: 45%; width: 32px; height: 32px; border: 2px solid var(--on-mark); border-radius: 50%; background: var(--mark); cursor: pointer; }
+    .actions { display: flex; gap: 12px; margin-top: 32px; }
+    .result { margin-top: 24px; padding: 0; list-style: none; font-size: 20px; }
+    .result li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  </style>
 </head>
-
-
 <body>
-
-  <div class="onboarding-card">
-    <div class="card-header">
-      <div class="brand">
-        <span class="brand-mark"></span>
-        <span>ADAPTAI ASSESSMENT</span>
-      </div>
-      <h1>Accessibility Calibration</h1>
-      <p>Complete this 30-second assessment to generate your personalized AI persona.</p>
-    </div>
-
-    <!-- Step Indicators -->
-    <div class="step-bar">
-      <div class="step active" id="step-dot-1">1. Visual</div>
-      <div class="step" id="step-dot-2">2. Cognitive</div>
-      <div class="step" id="step-dot-3">3. Motor</div>
-      <div class="step" id="step-dot-4">4. Persona</div>
-    </div>
-
+  <main>
+    <span class="wordmark">Adapt<span>AI</span></span>
     <form id="profile-form">
-      <!-- TEST STEP 1: VISUAL CONTRAST & LEGIBILITY TEST -->
-      <div class="test-step" id="step-1">
-        <div class="group-title">Test 1: Visual Legibility</div>
-        <p class="test-desc">Select the text sample below that is easiest for your eyes to read:</p>
-        
-        <label class="test-option">
-          <input type="radio" name="visual_test" value="standard">
-          <div class="sample-box sample-standard">
-            Sample A: Standard small text with low contrast typography.
-          </div>
-        </label>
+      <p id="progress">Step 1 of 4</p>
 
-        <label class="test-option">
-          <input type="radio" name="visual_test" value="high_contrast">
-          <div class="sample-box sample-contrast">
-            Sample B: High Contrast (Yellow text on deep black background).
-          </div>
-        </label>
-
-        <label class="test-option">
-          <input type="radio" name="visual_test" value="scaled_text">
-          <div class="sample-box sample-scaled">
-            Sample C: Scaled Typography (1.5x larger font size).
-          </div>
-        </label>
-
-        <button type="button" id="btn-next-2" class="submit-btn">Continue to Cognitive Test</button>
+      <div class="step" id="step-1">
+        <h1 tabindex="-1">Which is easiest to read?</h1>
+        <p class="hint">You can change everything later.</p>
+        <fieldset aria-label="Text size and contrast">
+          <label class="option"><input type="radio" name="visual" value="standard" checked><div><b>Normal text</b><span>The library opens at nine and closes at six.</span></div></label>
+          <label class="option"><input type="radio" name="visual" value="scaled_text"><div><b>Larger text</b><span class="big">The library opens at nine and closes at six.</span></div></label>
+          <label class="option"><input type="radio" name="visual" value="high_contrast"><div><b>High contrast</b><span class="contrast">The library opens at nine and closes at six.</span></div></label>
+          <label class="option"><input type="radio" name="visual" value="both"><div><b>Larger text and high contrast</b><span class="big contrast">The library opens at nine and closes at six.</span></div></label>
+        </fieldset>
+        <div class="actions"><button type="button" class="btn btn-main" id="btn-next-2">Next</button></div>
       </div>
 
-      <!-- TEST STEP 2: COGNITIVE READABILITY TEST -->
-      <div class="test-step" id="step-2" style="display: none;">
-        <div class="group-title">Test 2: Cognitive Readability</div>
-        <p class="test-desc">Choose the formatting structure that offers maximum reading comfort:</p>
-
-        <label class="test-option">
-          <input type="radio" name="cognitive_test" value="dense">
-          <div class="sample-box">
-            Dense Original: Hyper-scaled cloud architecture deployments recorded exponential productivity metrics.
-          </div>
-        </label>
-
-
-        <label class="test-option">
-          <input type="radio" name="cognitive_test" value="dyslexic">
-          <div class="sample-box sample-dyslexic">
-            Dyslexia Friendly: OpenDyslexic font style designed to prevent letter flipping and confusion.
-          </div>
-        </label>
-
-        <label class="test-option">
-          <input type="radio" name="cognitive_test" value="simplified">
-          <div class="sample-box sample-simplified">
-            AI Simplified: Cloud systems boosted performance by 14% this quarter.
-          </div>
-        </label>
-
-        <div class="btn-row">
-          <button type="button" id="btn-back-1" class="secondary-btn">Back</button>
-          <button type="button" id="btn-next-3" class="submit-btn">Continue to Motor Test</button>
-        </div>
+      <div class="step" id="step-2" hidden>
+        <h1 tabindex="-1">What helps with long text?</h1>
+        <p class="hint">Choose any that help, or none.</p>
+        <fieldset aria-label="Reading help">
+          <label class="option"><input type="checkbox" name="cognitive" value="simplified"><div><b>Plain language</b><span>An AI service rewrites difficult paragraphs. This sends the text of pages you adapt to that service, and needs a free account.</span></div></label>
+          <label class="option"><input type="checkbox" name="cognitive" value="dyslexic"><div><b>OpenDyslexic letters</b><span class="dyslexic">Letters with heavier bottoms, so they are harder to flip.</span></div></label>
+          <label class="option"><input type="checkbox" name="cognitive" value="spacing"><div><b>More space between lines</b><span style="line-height: 2">Lines sit further apart,<br>so it is easier to keep your place.</span></div></label>
+        </fieldset>
+        <div class="actions"><button type="button" class="btn" data-back="1">Back</button><button type="button" class="btn btn-main" id="btn-next-3">Next</button></div>
       </div>
 
-      <!-- TEST STEP 3: MOTOR TARGET TEST -->
-      <div class="test-step" id="step-3" style="display: none;">
-        <div class="group-title">Test 3: Motor Click Precision</div>
-        <p class="test-desc">Click the target button below to measure reaction and precision:</p>
-
-        <div class="motor-target-area">
-          <button type="button" id="motor-target-btn" class="target-btn">Click Target</button>
-          <div id="motor-score-display" class="score-badge">Accuracy Score: Pending</div>
-        </div>
-
-        <div class="btn-row">
-          <button type="button" id="btn-back-2" class="secondary-btn">Back</button>
-          <button type="button" id="btn-calc-persona" class="submit-btn">Generate AI Persona</button>
-        </div>
+      <div class="step" id="step-3" hidden>
+        <h1 tabindex="-1">Click the yellow dot three times</h1>
+        <p class="hint" id="motor-hint" role="status">It moves after each click. If small targets are hard to hit, AdaptAI will make buttons larger.</p>
+        <div class="area" id="motor-area"><button type="button" id="motor-target-btn" aria-label="Target"></button></div>
+        <div class="actions"><button type="button" class="btn" data-back="2">Back</button><button type="button" class="btn btn-main" id="btn-calc-persona">Skip</button></div>
       </div>
 
-      <!-- TEST STEP 4: PERSONA RESULT CARD -->
-      <div class="test-step" id="step-4" style="display: none;">
-        <div class="persona-card">
-          <div class="persona-badge" id="persona-title">Generating Persona...</div>
-          <div class="persona-details" id="persona-summary">
-            Analyzing your test scores to compile a personalized context payload...
-          </div>
-          <div class="score-grid">
-            <div class="score-item">
-              <span class="score-label">Visual Score</span>
-              <span class="score-val" id="visual-score-val">--</span>
-            </div>
-            <div class="score-item">
-              <span class="score-label">Cognitive Score</span>
-              <span class="score-val" id="cognitive-score-val">--</span>
-            </div>
-            <div class="score-item">
-              <span class="score-label">Motor Precision</span>
-              <span class="score-val" id="motor-score-val">--</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="btn-row">
-          <button type="submit" class="submit-btn">
-            Save Persona & Open Workbench
-          </button>
-          <button type="button" class="submit-btn" id="btn-proceed-browsing" style="background: transparent !important; color: #ffffff !important; border: 1px solid var(--card-border) !important;">
-            Proceed Browsing
-          </button>
-        </div>
-        <div style="text-align: center; margin-top: 16px;">
-          <a href="../profile/profile.html" style="color: var(--text-muted); font-size: 12px; text-decoration: none;">View Profile</a>
-        </div>
+      <div class="step" id="step-4" hidden>
+        <h1 tabindex="-1">Your settings</h1>
+        <ul class="result" id="result"></ul>
+        <label class="option" style="margin-top: 24px"><input type="checkbox" id="targets"><div><b>Larger buttons</b><span id="targets-why">Buttons and links get more space around them.</span></div></label>
+        <div class="actions"><button type="button" class="btn" data-back="3">Back</button><button class="btn btn-main" type="submit">Save</button></div>
       </div>
     </form>
-
-    <div id="success-message">
-      Persona saved successfully. Redirecting...
-    </div>
-
-  </div>
-
+  </main>
+  <script src="../lib/core.js"></script>
   <script src="onboarding.js"></script>
 </body>
 </html>
-
-
-

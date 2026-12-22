@@ -1,301 +1,61 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AdaptAI Extension Control Center</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <meta charset="utf-8">
+  <title>AdaptAI</title>
+  <link rel="stylesheet" href="../ui/ui.css">
   <style>
-    :root {
-  --accent: #2dd4bf;
-      --bg: #0b0d10;
-      --card-bg: #161a21;
-      --card-border: #262c36;
-      --text-bright: #f3f5f7;
-      --text-muted: #a8b0bc;
-      --text-dim: #8791a0;
-      --status-active: #22c55e;
-      --status-disabled: #ef4444;
-      --spring: cubic-bezier(0.16, 1, 0.3, 1);
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    }
-
-    body {
-      width: 350px;
-      background-color: var(--bg);
-      color: var(--text-bright);
-      padding: 24px;
-      user-select: none;
-    }
-
-    .header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding-bottom: 20px;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 700;
-      font-size: 15px;
-      letter-spacing: -0.2px;
-      color: var(--text-bright);
-    }
-
-    .brand-mark {
-      width: 7px;
-      height: 7px;
-      background: var(--text-bright);
-      border-radius: 1px;
-    }
-
-    .status-badge {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-      color: var(--text-bright);
-    }
-
-    .status-badge.disabled {
-      color: var(--text-dim);
-    }
-
-    .status-dot {
-      width: 5px;
-      height: 5px;
-      background: var(--status-active);
-      border-radius: 50%;
-    }
-
-    .status-badge.disabled .status-dot {
-      background: var(--status-disabled);
-    }
-
-    .master-toggle-box {
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      padding: 18px;
-      border-radius: 10px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 18px;
-    }
-
-    .toggle-info h4 {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-bright);
-    }
-
-    .toggle-info p {
-      font-size: 11px;
-      color: var(--text-muted);
-      margin-top: 3px;
-    }
-
-    .master-switch {
-      position: relative;
-      display: inline-block;
-      width: 40px;
-      height: 22px;
-    }
-
-    .master-switch input { opacity: 0; width: 0; height: 0; }
-
-    .slider {
-      position: absolute;
-      cursor: pointer;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background-color: var(--card-border);
-      transition: .2s ease;
-      border-radius: 9999px;
-    }
-
-    .slider:before {
-      position: absolute;
-      content: "";
-      height: 16px;
-      width: 16px;
-      left: 3px;
-      bottom: 3px;
-      background-color: var(--text-bright);
-      transition: .2s ease;
-      border-radius: 50%;
-    }
-
-    input:checked + .slider { background-color: var(--text-bright); }
-    input:checked + .slider:before { transform: translateX(18px); background-color: var(--bg); }
-
-    .persona-banner {
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      border-radius: 10px;
-      padding: 14px 18px;
-      margin-bottom: 18px;
-    }
-
-    .persona-title {
-      font-size: 10px;
-      font-weight: 600;
-      color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.6px;
-    }
-
-    .persona-name {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-bright);
-      margin-top: 4px;
-    }
-
-    .btn-adapt-now {
-      background: var(--accent);
-      color: #04201c;
-      border: none;
-      width: 100%;
-      padding: 13px;
-      border-radius: 8px;
-      font-weight: 600;
-      font-size: 13px;
-      cursor: pointer;
-      transition: all 0.25s var(--spring);
-      margin-bottom: 20px;
-      box-shadow: 0 4px 14px rgba(45, 212, 191, 0.25);
-    }
-
-    .btn-adapt-now:hover {
-      opacity: 0.9;
-      transform: translateY(-2px);
-      box-shadow: 0 6px 20px rgba(45, 212, 191, 0.35);
-    }
-
-    .menu-list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .menu-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      color: var(--text-muted);
-      text-decoration: none;
-      font-size: 12px;
-      font-weight: 500;
-      padding: 8px 0;
-      transition: color 0.2s ease;
-    }
-
-    .menu-item:hover {
-      color: var(--text-bright);
-    }
-
-    .arrow-icon {
-      font-size: 11px;
-    }
-  
-/* shared polish: visible keyboard focus and reduced motion (this is an accessibility product) */
-:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
-}
-
-    .auth-card { background: var(--card-bg); border: 1px solid var(--card-border); border-radius: 10px; padding: 14px; margin-bottom: 16px; }
-    .auth-card h2 { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 10px; }
-    .auth-card input { width: 100%; background: var(--bg); color: var(--text-bright); border: 1px solid var(--card-border); border-radius: 6px; padding: 9px 10px; font-size: 13px; margin-bottom: 8px; user-select: text; }
-    .auth-row { display: flex; gap: 8px; }
-    .auth-row button, .auth-out { flex: 1; background: transparent; color: var(--text-bright); border: 1px solid var(--card-border); border-radius: 6px; padding: 9px; font-size: 12px; font-weight: 600; cursor: pointer; }
-    .auth-row button:first-child { background: var(--accent); color: #04201c; border-color: var(--accent); }
-    .auth-msg { font-size: 12px; color: var(--text-muted); margin-top: 8px; min-height: 16px; }
-    .auth-msg.error { color: #f87171; }
-    .auth-who { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; word-break: break-all; }
-.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+    body { width: 344px; padding: 16px; background: var(--surface); }
+    header, .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    header label { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--ink-2); cursor: pointer; }
+    #trigger-adapt { width: 100%; margin-top: 16px; }
+    #page-msg:not(:empty) { margin-top: 8px; }
+    section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+    h2 { font-size: 16px; }
+    ul { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin-top: 8px; list-style: none; color: var(--ink-2); }
+    form { display: grid; gap: 12px; margin-top: 12px; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .pair .btn, .small { padding: 0 12px; }
+    .small { min-height: 36px; font-size: 15px; }
+    #auth-who { overflow: hidden; text-overflow: ellipsis; }
+    #auth-msg:not(:empty) { margin-top: 8px; }
   </style>
-
-
-
 </head>
 <body>
-  <div class="header">
-    <div class="brand">
-      <span class="brand-mark"></span>
-      <span>ADAPTAI</span>
-    </div>
-    <div id="status-badge" class="status-badge">
-      <span class="status-dot"></span> <span id="status-text">ON</span>
-    </div>
-  </div>
+  <header>
+    <span class="wordmark">Adapt<span>AI</span></span>
+    <label><span id="status-text">On</span><input type="checkbox" class="switch" id="master-toggle" role="switch" aria-label="AdaptAI on every page" checked></label>
+  </header>
 
-  <div class="master-toggle-box">
-    <div class="toggle-info">
-      <h4>Extension</h4>
-      <p id="toggle-desc">Global processing active</p>
-    </div>
-    <label class="master-switch">
-      <input type="checkbox" id="master-toggle" checked>
-      <span class="slider"></span>
-    </label>
-  </div>
+  <button class="btn btn-main" id="trigger-adapt">Adapt this page</button>
+  <p class="msg error" id="page-msg" role="alert"></p>
 
-  <section class="auth-card" id="auth-card" aria-label="Account">
-    <div id="auth-signed-out">
-      <h2>Sign in to use AI features</h2>
-      <label for="auth-email" class="sr-only">Email</label>
-      <input id="auth-email" type="email" autocomplete="email" placeholder="Email">
-      <label for="auth-password" class="sr-only">Password</label>
-      <input id="auth-password" type="password" autocomplete="current-password" placeholder="Password (8+ characters)">
-      <div class="auth-row">
-        <button type="button" id="auth-login">Sign in</button>
-        <button type="button" id="auth-signup">Create account</button>
-      </div>
-    </div>
-    <div id="auth-signed-in" hidden>
-      <div class="auth-who" id="auth-who"></div>
-      <button type="button" class="auth-out" id="auth-logout">Sign out</button>
-    </div>
-    <div class="auth-msg" id="auth-msg" role="status" aria-live="polite"></div>
+  <section>
+    <div class="line"><h2>Your settings</h2><a href="../profile/profile.html" target="_blank" id="link-profile">Change</a></div>
+    <ul id="settings-list"></ul>
   </section>
 
-  <div class="persona-banner" id="persona-banner">
-    <div class="persona-title">Active Profile</div>
-    <div class="persona-name" id="persona-name">High-Contrast Visual Assist</div>
-  </div>
+  <section>
+    <div id="auth-signed-out">
+      <h2>Account</h2>
+      <p class="msg">Plain-language rewriting and questions need an account. Everything else works without one.</p>
+      <form id="auth-form">
+        <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" required></label>
+        <label class="field"><span>Password, 8 or more characters</span><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required></label>
+        <div class="pair">
+          <button class="btn" id="auth-login">Sign in</button>
+          <button class="btn" id="auth-signup">Create account</button>
+        </div>
+      </form>
+    </div>
+    <div id="auth-signed-in" class="line" hidden>
+      <span class="msg" id="auth-who"></span>
+      <button type="button" class="btn small" id="auth-logout">Sign out</button>
+    </div>
+    <p class="msg" id="auth-msg" role="status"></p>
+  </section>
 
-  <button class="btn-adapt-now" id="trigger-adapt">Run Adaptation</button>
-
-  <div class="menu-list">
-    <a href="https://github.com/ArrinPaul/AdaptAI" id="link-landing" target="_blank" class="menu-item">
-      <span>Documentation</span>
-      <span class="arrow-icon">/</span>
-    </a>
-    <a href="../onboarding/onboarding.html" id="link-onboarding" target="_blank" class="menu-item">
-      <span>Assessment</span>
-      <span class="arrow-icon">/</span>
-    </a>
-    <a href="../profile/profile.html" id="link-profile" target="_blank" class="menu-item">
-      <span>Preferences</span>
-      <span class="arrow-icon">/</span>
-    </a>
-  </div>
-
+  <script src="../lib/core.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

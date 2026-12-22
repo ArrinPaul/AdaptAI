@@ -22,13 +22,13 @@ _Contrast, text size, dyslexia-friendly fonts, plain-language rewriting and read
 
 ## About
 
-Most of the web assumes one kind of reader. AdaptAI lets you describe how you read best, then applies that to the pages you visit. During a short onboarding you choose a visual setting (high contrast or larger text) and a reading setting (dyslexia-friendly font or simplified text). The extension turns those choices into a saved profile and uses it on any page: it restyles the page, can rewrite paragraphs in plainer language with an AI model, reads text aloud and enlarges small click targets.
+Most of the web assumes one kind of reader. AdaptAI lets you choose how you read best, then applies that to the pages you visit: larger text, high contrast, OpenDyslexic letters, more line spacing and larger buttons.
 
-AI is optional and used in one place: rewriting paragraphs. It tries Google Gemini first, then Groq, and finally a simple rule-based rewrite, so the extension still works with no API key and no network.
+AI is optional. If you turn on plain language, difficult paragraphs are rewritten by Google Gemini, with Groq as a backup. You can also ask questions about a page. Everything else runs on your computer without an account.
 
-**Who it's for:** people with low vision, dyslexia or cognitive-load difficulties, and anyone who finds dense pages hard to read.
+**Who it is for:** people with low vision, dyslexia or motor difficulty, and anyone who finds dense pages hard to read.
 
-> This is a prototype built for a hackathon. Read [Project status](#project-status) before relying on it, especially the notes on API keys.
+> This started as a hackathon prototype. Read [Project status](#project-status) before relying on it.
 
 ## Table of Contents
 
@@ -36,177 +36,140 @@ AI is optional and used in one place: rewriting paragraphs. It tries Google Gemi
 2. [Features](#features)
 3. [Quickstart](#quickstart)
 4. [How it works](#how-it-works)
-5. [Using the extension](#using-the-extension)
-6. [Tech stack](#tech-stack)
-7. [Project structure](#project-structure)
-8. [Privacy and security](#privacy-and-security)
-9. [Testing](#testing)
-10. [Project status](#project-status)
-11. [Troubleshooting](#troubleshooting)
-12. [Documentation](#documentation)
-13. [Contributing](#contributing)
-14. [License](#license)
+5. [Tech stack](#tech-stack)
+6. [Project structure](#project-structure)
+7. [Privacy and security](#privacy-and-security)
+8. [Testing](#testing)
+9. [Project status](#project-status)
+10. [Troubleshooting](#troubleshooting)
+11. [Contributing](#contributing)
+12. [License](#license)
 
 ## Features
 
 | Area | What it does |
 | :--- | :--- |
-| **Onboarding** | A short setup that asks for your visual and reading preferences, includes a click-speed test, and builds a named persona such as "High Contrast + Dyslexia Assist Persona" |
-| **Visual adaptation** | Dark high-contrast theme, font scaling (for example 1.5×) and line height, applied through CSS variables and reversible |
-| **Reading support** | OpenDyslexic font, and AI or rule-based rewriting of up to the first 15 paragraphs into plain language, keeping the same facts |
-| **Motor support** | Buttons, links and nav items are enlarged to at least 44 px tall when enabled |
-| **Audio** | A read-aloud button using the browser's speech synthesis, with pause and resume |
-| **Floating widget** | A small control panel in a Shadow DOM, so page styles cannot break it. It has read-aloud, theme and assistant buttons. |
-| **Assistant panel** | A small prompt box that runs the same adaptation pipeline with your request added. It shows the first rewritten paragraph back. It is not a general question-and-answer chat. |
-| **Restore** | Pressing the shortcut again puts the page back as it was, including the original paragraph text (it first repeats the AI request, so it is not instant) |
-| **Shortcuts** | `Ctrl+Shift+A` adapts the page. `Ctrl+Shift+U` opens the assistant. (`Command` on Mac.) |
-| **Profile editor and popup** | Change your profile, switch the extension on or off and see your active persona |
+| **Setup** | Four short steps. A click test suggests larger buttons if small targets are slow or hard for you to hit |
+| **Settings page** | Change every setting at any time, with a live preview |
+| **Seeing** | High contrast, text up to 2×, line spacing |
+| **Reading** | OpenDyslexic letters, and plain-language rewriting of up to 15 paragraphs or list items |
+| **Clicking** | Buttons at least 44 px tall, and more space around menu links |
+| **Listening** | Reads your selection or the page aloud, with pause, resume and speed |
+| **Assistant** | Answers questions about the page or the text you selected |
+| **Restore** | Puts the page back exactly as it was, at once |
+| **Shortcuts** | `Ctrl+Shift+A` adapts or restores. `Ctrl+Shift+U` opens the assistant. (`Command` on Mac) |
 
 ## Quickstart
 
-Prerequisites: Node 20+, Google Chrome (or another Chromium browser), and a [Gemini API key](https://aistudio.google.com/) and/or a [Groq API key](https://console.groq.com/) for the backend.
+To use everything except the AI features, you only need Chrome 120 or later (or another Chromium browser):
+
+1. Download this repository and open `chrome://extensions`.
+2. Turn on **Developer mode**, click **Load unpacked** and choose the `extension/` folder.
+3. Follow the setup page that opens, then press `Ctrl+Shift+A` on any article.
+
+For plain language and the assistant, also run the backend. It needs [Node](https://nodejs.org) 22.13 or later and a key from [Gemini](https://aistudio.google.com/), [Groq](https://console.groq.com/) or both:
 
 ```bash
-git clone https://github.com/ArrinPaul/AdaptAI.git
-cd AdaptAI
-npm ci
+cp .env.example .env     # then fill in TOKEN_SECRET and your keys
+npm start                # http://localhost:8787
 ```
 
-**1. Start the backend.** It holds your AI keys, so the extension never does. Copy `.env.example`, fill it in, export the variables, then run:
+Then create an account from the AdaptAI toolbar menu. To use a backend on another machine, put its https address under **Server address** on the settings page.
 
-```bash
-npm start        # listens on http://localhost:8787
-```
+### Hosting the backend
 
-`TOKEN_SECRET` is required (16+ random characters). With no AI keys the extension still works using built-in styles and a rule-based rewrite.
-
-**2. Load the extension.**
-
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and choose the `extension/` folder.
-3. A setup tab opens on first install. Pick your preferences and save.
-4. Open the toolbar popup, create an account (needed for AI features), then press `Ctrl+Shift+A` on any article.
-
-To use a deployed backend instead of localhost, set `backendUrl` in extension storage.
-
-The repository root also has two static pages you can open in a browser: `index.html` (a landing page) and `demo/index.html` (a simulation of the adaptations on sample text).
+- It is one process with a SQLite file. Set `USERS_FILE` to a path that survives restarts.
+- Put it behind https. Set `HOST=0.0.0.0` if your host needs it, and `TRUST_PROXY=1` if a proxy sits in front, so sign-in limits apply per visitor.
+- Anyone who can reach it can create an account and use your AI quota, up to 30 requests a minute each. Set a spending limit with your AI provider.
 
 ## How it works
 
 ```mermaid
 sequenceDiagram
-    actor U as User
+    actor U as Reader
     participant C as Content script
-    participant B as Service worker
-    participant G as Gemini
-    participant Q as Groq
-    U->>C: Ctrl+Shift+A or toolbar icon
-    C->>C: Scrape up to 15 paragraphs
-    C->>B: process_with_ai(page text)
-    B->>B: Load profile from chrome.storage
-    B->>G: Prompt with profile and text (2.5 s timeout)
-    alt Gemini fails
-        B->>Q: Same prompt
-        alt Groq fails
-            B->>B: Use built-in default styles
-        end
+    participant W as Service worker
+    participant S as Backend
+    participant A as Gemini or Groq
+    U->>C: Adapt
+    C->>C: Apply saved settings at once
+    opt Plain language is on
+        C->>W: Up to 15 paragraphs
+        W->>S: Paragraphs and sign-in token
+        S->>A: Prompt built on the server
+        A-->>S: Rewritten paragraphs
+        S-->>C: Checked: same number, plain text
+        C->>C: Swap the text and keep matching links
     end
-    B->>B: Enforce the profile on the result
-    B->>B: Rule-based rewrite if text came back empty
-    B-->>C: apply_transformations
-    C->>C: Set CSS variables, swap paragraph text, add classes
+    U->>C: Restore
+    C->>C: Put the original elements back
 ```
 
-- **Content script** (`content.js`) scrapes the page, applies results and hosts the widget and assistant. Original paragraph text is cached so the page can be restored.
-- **Service worker** (`background.js`) builds the prompt, calls the AI providers and makes sure the saved profile always wins over what the model returned.
-- **Profile** lives in `chrome.storage.local`. Nothing is sent to a server of this project.
-
-The persona rules, the AI fallback chain and the rewrite fallback are explained in [METHODOLOGY.md](./METHODOLOGY.md).
-
-## Using the extension
-
-1. Finish onboarding once (it reopens if you skip it).
-2. On a page, press `Ctrl+Shift+A`. Press it again to restore the original page (this repeats the AI request before restoring).
-3. Use the floating widget for read-aloud, the light and dark theme, and the assistant.
-4. Open the toolbar popup to switch the extension off and see your persona. Its menu links need the local server from the Quickstart.
+More detail is in [METHODOLOGY.md](./METHODOLOGY.md).
 
 ## Tech stack
 
 | Layer | Technology |
 | :--- | :--- |
-| Platform | Chrome Extension, Manifest V3 (service worker, content script, popup) |
-| Language | Plain JavaScript (ES modules in the service worker), HTML and CSS |
-| AI | Google Gemini REST API (`gemini-1.5-flash`), Groq API (`llama-3.3-70b-versatile`) |
-| Browser APIs | `chrome.storage`, `chrome.commands`, `chrome.tabs`, Web Speech synthesis, Shadow DOM |
-| Fonts | OpenDyslexic (loaded from the jsDelivr CDN) |
-| Build | None. There is no bundler or package manager. |
+| Extension | Manifest V3, plain JavaScript, HTML and CSS, no build step |
+| Backend | Node with no dependencies: built-in HTTP server, SQLite and scrypt |
+| AI | Gemini (`GEMINI_MODEL`, default `gemini-2.5-flash`), Groq (`GROQ_MODEL`, default `llama-3.3-70b-versatile`) |
+| Fonts | [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/) and [OpenDyslexic](https://opendyslexic.org/), bundled under the SIL Open Font License |
+| Tests | Node test runner, jsdom, Playwright |
 
 ## Project structure
 
 ```text
-AdaptAI/
-├── extension/
-│   ├── manifest.json       Permissions, shortcuts, content script and service worker
-│   ├── background.js       Service worker: prompts, Gemini and Groq calls, profile enforcement
-│   ├── content.js          Page scraper, DOM changes, widget, assistant, restore
-│   ├── styles.css          Variables, themes, dyslexic font and motor-assist styles
-│   ├── popup/              Toolbar popup
-│   ├── onboarding/         First-run setup and persona builder
-│   ├── profile/            Profile editor
-│   ├── demo/               Controlled test page for trying the adaptations
-│   └── env.example.js      Template for the required, git-ignored env.js
-├── demo/index.html         Standalone simulation page
-├── index.html              Landing page
-├── docs/                   Planning notes written during the hackathon
-├── METHODOLOGY.md
-└── LICENSE
+extension/
+  lib/core.js      Settings rules, prompts and reply checks. Shared with the backend
+  content.js       Adapts the page. Toolbar, reading aloud, assistant
+  styles.css       What each setting does to a page
+  background.js    Shortcuts, sign-in, calls to the backend
+  ui/ui.css        Colours, type and controls for all AdaptAI pages
+  popup/  onboarding/  profile/
+server/index.js    Accounts, limits and AI calls
+index.html         Landing page
+test/              Unit and server tests
+e2e/               The real extension in a real browser
 ```
 
 ## Privacy and security
 
-- **Your profile stays on your device**, in `chrome.storage.local`.
-- **Page text is sent to Gemini or Groq** when you adapt a page with AI rewriting turned on. Do not use it on pages with private content.
-- **API keys live only on the backend**, never in the extension. Calls need a signed-in account and are limited to 30 per minute per user.
-- **Broad permissions.** The extension runs on all sites (`<all_urls>`) so it can adapt any page.
+See [PRIVACY.md](PRIVACY.md). In short: page text leaves your browser only if you turn on plain language and adapt a page, or ask a question. AI keys stay on the backend.
 
 ## Testing
 
-Run `npm test` (Node test runner plus jsdom). It covers the pure logic, the content script and popup DOM behaviour, the manifest, and the backend (auth, rate limit, CORS). CI runs the same on every pull request.
+```bash
+npm ci
+npm run check                               # syntax
+npm test                                    # logic, page edge cases, server
+npx playwright-core install chromium        # once
+npm run test:e2e                            # the extension in Chromium, with a fake AI provider
+```
+
+Every pull request runs all of these plus CodeQL. `main` accepts a change only when they pass.
 
 ## Project status
 
-AdaptAI is a working prototype built in about a week. Things to know:
-
-- **Popup links need a local server.** The menu in the popup opens `http://localhost:8080/...` URLs, so the profile editor, landing page and demo links fail unless you run a server on that port.
-- **`env.js` is required** and is not committed, so a fresh clone does not load until you create it (see [Quickstart](#quickstart)). The old `.env.example` is not used by the code.
-- **The "diagnostic scores" are labels, not measurements.** Onboarding sets fixed values such as "45/100 (Assisted)" depending on the option you pick. The click-speed test shows your average time but does not change your profile.
-- **The Gemini model name `gemini-1.5-flash` is hard-coded.** If Google retires it, the Gemini step fails and the extension falls back to Groq or the built-in defaults. Update the model name in `background.js`.
-- **Only the first 15 paragraphs** (longer than 20 characters) are scraped and rewritten.
-- **Keys are exposed to anyone with the extension** (see [Privacy and security](#privacy-and-security)).
-- **No automated tests or CI**, and no extension icons are set in the manifest.
+- Rewrites have not been tested with readers. An AI can also get facts wrong, so use Restore to check anything important.
+- Rewriting covers the first 15 suitable paragraphs. Links stay when their words survive the rewrite, and the rest return on Restore.
+- There is no password reset or email verification yet. Both need an email service.
+- Rate limits are kept in memory, so run one backend process.
+- The extension has no icons yet, which the Chrome Web Store requires.
 
 ## Troubleshooting
 
-| Symptom | Likely cause | Fix |
-| :--- | :--- | :--- |
-| "Service worker registration failed" on `chrome://extensions` | `extension/env.js` is missing | Copy `extension/env.example.js` to `extension/env.js`, then reload the extension. |
-| Pages adapt but text is never rewritten | AI rewriting is off in your profile, or no keys are set | Turn on simplified text in the profile editor, and add a valid key to `env.js`. |
-| Rewritten text looks like the original with a few sentence breaks | Both AI calls failed, so the rule-based rewrite ran | Check your keys, the network and the model name. |
-| The popup's profile, landing or demo link opens an error page | The links point to `http://localhost:8080/` | Run `python -m http.server 8080` from the repo root, or open the profile editor through its `chrome-extension://` URL. |
-| Nothing happens on `Ctrl+Shift+A` | The extension is off, or onboarding is not finished | Open the popup and switch it on, or complete onboarding. |
-| It does not work on a particular page | Chrome blocks extensions on `chrome://` pages and the Web Store | Try a normal website. |
-
-## Documentation
-
-| Document | Purpose |
+| Symptom | Fix |
 | :--- | :--- |
-| [METHODOLOGY.md](METHODOLOGY.md) | Persona rules, AI pipeline, fallbacks and restore behaviour |
-| [docs/MasterPlan_V2.md](docs/MasterPlan_V2.md) | The original build plan |
-| [docs/tracker.md](docs/tracker.md) | Task tracking from the hackathon |
+| "Cannot reach the AdaptAI server" | Start the backend with `npm start`, or check **Server address** in settings |
+| "No AI key is set on the server" | Add `GEMINI_API_KEY` or `GROQ_API_KEY` to `.env` and restart |
+| "The AI service is not responding" | The backend prints the reason. Often the key or model name is wrong |
+| Nothing happens on a page | Chrome blocks extensions on its own pages and the Web Store |
+| A shortcut does nothing | Another extension may use it. Change it at `chrome://extensions/shortcuts` |
 
 ## Contributing
 
-Issues and pull requests are welcome. Please keep changes small, never commit `extension/env.js` or any API key, and describe how you tested the change (the extension has no test runner, so mention the page you tried it on).
+Issues and pull requests are welcome. Work on a branch, keep changes small, add a test, and never commit `.env` or an API key.
 
 ## License
 

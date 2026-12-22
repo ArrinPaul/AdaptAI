@@ -1,233 +1,77 @@
-let motorClicks = [];
-let motorStartTime = null;
+const $ = (id) => document.getElementById(id);
+const SLOW_MS = 1200; // average time per click, or any two misses, that suggests larger targets
 
-function nextStep(stepNumber) {
-  // Hide all steps
-  document.querySelectorAll('.test-step').forEach(el => el.style.display = 'none');
-  document.querySelectorAll('.step').forEach(el => el.classList.remove('active'));
-
-  // Show requested step
-  const activeStep = document.getElementById(`step-${stepNumber}`);
-  if (activeStep) activeStep.style.display = 'block';
-
-  const dot = document.getElementById(`step-dot-${stepNumber}`);
-  if (dot) dot.classList.add('active');
-
-  if (stepNumber === 3 && !motorStartTime) {
-    initMotorTest();
-  }
+function showStep(n) {
+  document.querySelectorAll('.step').forEach((el) => { el.hidden = el.id !== `step-${n}`; });
+  $('progress').textContent = `Step ${n} of 4`;
+  $(`step-${n}`).querySelector('h1').focus(); // so screen readers announce the new step
+  if (n === 3) startMotorTest();
+  if (n === 4) renderResult();
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('btn-next-2')?.addEventListener('click', () => {
-    const selected = document.querySelector('input[name="visual_test"]:checked');
-    if (!selected) {
-      alert("Please select one of the visual legibility options to continue.");
-      return;
-    }
-    nextStep(2);
-  });
+function readProfile() {
+  const form = new FormData($('profile-form'));
+  const visual = form.get('visual');
+  const cognitive = form.getAll('cognitive');
+  return {
+    visual: {
+      highContrast: visual === 'high_contrast' || visual === 'both',
+      fontScale: visual === 'scaled_text' || visual === 'both' ? 1.5 : 1,
+      lineHeight: cognitive.includes('spacing') ? 1.8 : null,
+    },
+    cognitive: { dyslexicFont: cognitive.includes('dyslexic'), simplifyText: cognitive.includes('simplified') },
+    motor: { targetExpansion: $('targets').checked },
+    audio: { speechRate: 1 },
+  };
+}
 
-  document.getElementById('btn-back-1')?.addEventListener('click', () => nextStep(1));
+function renderResult() {
+  const profile = readProfile();
+  profile.motor.targetExpansion = false; // shown by its own checkbox
+  const labels = self.AdaptCore.describeProfile(profile);
+  $('result').replaceChildren(...(labels.length ? labels : ['Pages keep their normal look']).map((text) => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    return li;
+  }));
+}
 
-  document.getElementById('btn-next-3')?.addEventListener('click', () => {
-    const selected = document.querySelector('input[name="cognitive_test"]:checked');
-    if (!selected) {
-      alert("Please select one of the cognitive readability options to continue.");
-      return;
-    }
-    nextStep(3);
-  });
-
-  document.getElementById('btn-back-2')?.addEventListener('click', () => nextStep(2));
-  document.getElementById('btn-calc-persona')?.addEventListener('click', () => calculatePersona());
-
-
-  // Proceed Browsing action - saves state & closes onboarding tab
-  document.getElementById('btn-proceed-browsing')?.addEventListener('click', () => {
-    if (!window.generatedProfile) {
-      calculatePersona();
-    }
-
-    const profilePayload = window.generatedProfile || {
-      personaName: "Standard Accessibility Persona",
-      summary: "Balanced visual and text settings.",
-      diagnosticScores: { visualScore: "85/100", cognitiveScore: "90/100", motorScore: "95/100" },
-      visual: { highContrast: false, fontScale: 1.0, lineHeight: 1.6 },
-      cognitive: { dyslexicFont: false, simplifyText: true },
-      audio: { enabled: true, speechRate: 1.0 },
-      motor: { targetExpansion: false }
-    };
-
-    const statePayload = {
-      userProfile: profilePayload,
-      onboardingCompleted: true,
-      extensionEnabled: true,
-      testCompleted: true
-    };
-
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.set(statePayload, () => {
-        console.log("[AdaptAI Onboarding] State saved. Closing onboarding window...");
-        window.close();
-      });
-    } else {
-      localStorage.setItem('userProfile', JSON.stringify(profilePayload));
-      localStorage.setItem('onboardingCompleted', 'true');
-      localStorage.setItem('extensionEnabled', 'true');
-      console.log("[AdaptAI Onboarding] State saved. Closing onboarding window...");
-      window.close();
-    }
-  });
+// ---- Click test: three hits, timed, counting misses ----
+let clicks, misses, startedAt;
+function startMotorTest() {
+  clicks = 0;
+  misses = 0;
+  startedAt = performance.now();
+  $('motor-target-btn').disabled = false;
+  $('btn-calc-persona').textContent = 'Skip';
+}
+$('motor-area').addEventListener('click', (e) => {
+  if (clicks >= 3) return;
+  if (e.target !== $('motor-target-btn')) { misses++; return; }
+  clicks++;
+  if (clicks < 3) {
+    e.target.style.left = `${10 + Math.random() * 75}%`;
+    e.target.style.top = `${10 + Math.random() * 70}%`;
+    $('motor-hint').textContent = `${3 - clicks} more`;
+    return;
+  }
+  const slow = (performance.now() - startedAt) / 3 > SLOW_MS || misses >= 2;
+  $('targets').checked = slow;
+  $('targets-why').textContent = slow
+    ? 'Turned on, because the small dot took a while to hit.'
+    : 'Left off, because you hit the small dot easily.';
+  $('motor-hint').textContent = 'Done';
+  e.target.disabled = true;
+  $('btn-calc-persona').textContent = 'Next';
 });
 
+$('btn-next-2').addEventListener('click', () => showStep(2));
+$('btn-next-3').addEventListener('click', () => showStep(3));
+$('btn-calc-persona').addEventListener('click', () => showStep(4));
+document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => showStep(Number(b.dataset.back))));
 
-function initMotorTest() {
-  const btn = document.getElementById('motor-target-btn');
-  const display = document.getElementById('motor-score-display');
-  if (!btn) return;
-
-  motorStartTime = Date.now();
-  let clicks = 0;
-
-  btn.onclick = () => {
-    clicks++;
-    const elapsed = Date.now() - motorStartTime;
-    btn.style.transform = `translate(${Math.random() * 80 - 40}px, ${Math.random() * 40 - 20}px)`;
-
-    if (clicks >= 3) {
-      const avgReactionTime = Math.round(elapsed / 3);
-      display.innerText = `Accuracy Score: ${avgReactionTime}ms avg reaction time.`;
-      display.style.color = '#34d399';
-    } else {
-      display.innerText = `Click ${clicks}/3 registered...`;
-    }
-  };
-}
-
-function calculatePersona() {
-  const visualVal = document.querySelector('input[name="visual_test"]:checked')?.value || 'standard';
-  const cognitiveVal = document.querySelector('input[name="cognitive_test"]:checked')?.value || 'dense';
-
-  let personaParts = [];
-  let summaryParts = [];
-  let visualScore = "85/100";
-  let cognitiveScore = "90/100";
-  let motorScore = "95/100";
-
-  let visualProfile = { highContrast: false, fontScale: 1.0 };
-  let cognitiveProfile = { dyslexicFont: false, simplifyText: false };
-  let audioProfile = { enabled: true };
-
-  // 1. Visual Diagnostics Evaluation
-  if (visualVal === 'high_contrast') {
-    personaParts.push("High Contrast");
-    summaryParts.push("Low-vision & high contrast dark theme active.");
-    visualScore = "45/100 (Assisted)";
-    visualProfile.highContrast = true;
-  } else if (visualVal === 'scaled_text') {
-    personaParts.push("Large Typography");
-    summaryParts.push("1.5x font scaling & enhanced spacing active.");
-    visualScore = "60/100 (Assisted)";
-    visualProfile.fontScale = 1.5;
-  } else {
-    personaParts.push("Standard Visual");
-  }
-
-  // 2. Cognitive Diagnostics Evaluation
-  if (cognitiveVal === 'dyslexic') {
-    personaParts.push("Dyslexia Assist");
-    summaryParts.push("OpenDyslexic font family active.");
-    cognitiveScore = "50/100 (Assisted)";
-    cognitiveProfile.dyslexicFont = true;
-  } else if (cognitiveVal === 'simplified') {
-    personaParts.push("AI Simplification");
-    summaryParts.push("Gemini AI paragraph summarization active.");
-    cognitiveScore = "55/100 (Assisted)";
-    cognitiveProfile.simplifyText = true;
-  } else {
-    personaParts.push("Original Text");
-  }
-
-  const personaName = `${personaParts.join(" + ")} Persona`;
-  const summary = summaryParts.length > 0 
-    ? summaryParts.join(" ") 
-    : "Balanced visual and text settings. Standard web layout supported.";
-
-  // Update UI Persona Card
-  document.getElementById('persona-title').innerText = personaName;
-  document.getElementById('persona-summary').innerText = summary;
-  document.getElementById('visual-score-val').innerText = visualScore;
-  document.getElementById('cognitive-score-val').innerText = cognitiveScore;
-  document.getElementById('motor-score-val').innerText = motorScore;
-
-  // Save generated profile globally
-  window.generatedProfile = {
-    personaName,
-    summary,
-    diagnosticScores: { visualScore, cognitiveScore, motorScore },
-    visual: visualProfile,
-    cognitive: cognitiveProfile,
-    audio: audioProfile,
-    updatedAt: new Date().toISOString()
-  };
-
-  nextStep(4);
-}
-
-document.getElementById('profile-form').addEventListener('submit', async (e) => {
+$('profile-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-
-  const profilePayload = window.generatedProfile || {
-    personaName: "Standard Persona",
-    diagnosticScores: { visualScore: "85/100", cognitiveScore: "90/100", motorScore: "95/100" },
-    visual: { highContrast: false, fontScale: 1.0 },
-    cognitive: { dyslexicFont: false, simplifyText: true },
-    audio: { enabled: true },
-    updatedAt: new Date().toISOString()
-  };
-
-  // Dispatch background message to generate structured Gemini AI recommendations
-  if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
-    chrome.runtime.sendMessage({
-      action: "generate_personalization_recommendations",
-      profile: profilePayload
-    }, (res) => {
-      console.log("[AdaptAI Onboarding] AI Personalization recommendations generated:", res);
-    });
-  }
-
-  function handleSuccessRedirect() {
-    const msgEl = document.getElementById('success-message');
-    if (msgEl) msgEl.style.display = 'block';
-    
-    setTimeout(() => {
-      window.location.href = '/demo/index.html';
-    }, 1500);
-  }
-
-  const statePayload = {
-    userProfile: profilePayload,
-    onboardingCompleted: true,
-    extensionEnabled: true,
-    testCompleted: true
-  };
-
-  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.set(statePayload, () => {
-      console.log("Personalized Persona and onboarding state saved to chrome.storage.local:", statePayload);
-      handleSuccessRedirect();
-    });
-  } else {
-    Object.entries(statePayload).forEach(([key, val]) => {
-      localStorage.setItem(key, typeof val === 'object' ? JSON.stringify(val) : val);
-    });
-    console.log("Personalized Persona and onboarding state saved to localStorage:", statePayload);
-    handleSuccessRedirect();
-  }
+  await chrome.storage.local.set({ userProfile: readProfile(), extensionEnabled: true });
+  location.href = '../profile/profile.html?welcome';
 });
-
-
-
-
-

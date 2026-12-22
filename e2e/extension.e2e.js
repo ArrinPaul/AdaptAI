@@ -1,0 +1,186 @@
+// Loads the real extension in Chromium, with the real backend and a fake AI provider.
+// Run: npm run test:e2e   (needs: npx playwright-core install chromium)
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium } = require('playwright-core');
+const { createApp } = require('../server/index.js');
+
+const EXT = path.join(__dirname, '..', 'extension');
+const SHOTS = process.env.SHOTS; // optional folder for screenshots
+const FIRST = 'The committee, which met on Tuesday, approved the budget; the vote was unanimous.';
+const PAGE = `<!doctype html><title>Article</title><body style="background:#fff;color:#222"><main><h1>Council news</h1>
+<p id="plain">${FIRST}</p>
+<p id="linked">The <a id="link" href="/report">annual report</a> was published in the spring by the finance office.</p>
+<button id="b" style="padding:0">Go</button></main></body>`;
+
+let ctx, sw, id, site, api, base, aiCalls = 0;
+
+const setStore = (v) => sw.evaluate((x) => chrome.storage.local.set(x), v);
+const getStore = (k) => sw.evaluate((x) => chrome.storage.local.get(x), k);
+const profile = (p = {}) => ({ personaName: 'T', visual: {}, cognitive: {}, motor: {}, ...p });
+const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); };
+const adapted = (page, on = true) => page.waitForFunction(
+  (v) => document.documentElement.hasAttribute('data-adaptai') === v, on, { timeout: 5000 });
+
+// Same message the keyboard shortcut sends.
+const adapt = (page) => page.bringToFront().then(() => sw.evaluate(async () => {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  await chrome.tabs.sendMessage(tab.id, { action: 'toggle_adapt' }).catch(() => {});
+}));
+async function open(url = base) {
+  const page = await ctx.newPage();
+  page.errors = [];
+  page.on('pageerror', (e) => page.errors.push(e.message));
+  await page.goto(url);
+  return page;
+}
+
+test.before(async () => {
+  site = http.createServer((q, r) => { r.setHeader('Content-Type', 'text/html'); r.end(PAGE); });
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${site.address().port}/`;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adaptai-'));
+  const fetchImpl = async (_u, opt) => {
+    aiCalls++;
+    const sent = opt.body;
+    const text = sent.includes('Question:') ? 'It is about the budget.'
+      : JSON.stringify({ paragraphs: ['The committee approved the budget.', 'The finance office published the annual report in spring.'] });
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
+  };
+  api = createApp({ env: { TOKEN_SECRET: 'e2e-secret-1234567890', GEMINI_API_KEY: 'x' }, usersFile: path.join(dir, 'users.db'), fetchImpl });
+  await new Promise((r) => api.listen(8787, r));
+
+  ctx = await chromium.launchPersistentContext(path.join(dir, 'profile'), {
+    channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 },
+    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  });
+  ctx.setDefaultTimeout(5000);
+  sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  id = new URL(sw.url()).host;
+});
+test.after(async () => { await ctx?.close(); site?.close(); api?.close(); api?.closeAllConnections?.(); });
+
+test('onboarding: choices and a slow motor test are saved, then it lands on a page that exists', async () => {
+  const page = await open(`chrome-extension://${id}/onboarding/onboarding.html`);
+  await shot(page, 'onboarding-1');
+  await page.locator('label', { has: page.locator('[value=scaled_text]') }).click();
+  await page.click('#btn-next-2');
+  await page.locator('label', { has: page.locator('[value=simplified]') }).click();
+  await shot(page, 'onboarding-2');
+  await page.click('#btn-next-3');
+  for (let i = 0; i < 3; i++) { await page.waitForTimeout(1300); await page.click('#motor-target-btn', { force: true }); }
+  await shot(page, 'onboarding-3');
+  await page.click('#btn-calc-persona');
+  await shot(page, 'onboarding-4');
+  await page.click('#profile-form button[type=submit]');
+  await page.waitForURL(/profile\.html/, { timeout: 5000 });
+  const { userProfile } = await getStore('userProfile');
+  assert.equal(userProfile.visual.fontScale, 1.5);
+  assert.equal(userProfile.cognitive.simplifyText, true);
+  assert.equal(userProfile.motor.targetExpansion, true, 'slow clicks should turn on larger targets');
+  await page.locator('#font-scale').fill('2');
+  await page.getByText('Saved', { exact: true }).waitFor();
+  assert.equal((await getStore('userProfile')).userProfile.visual.fontScale, 2, 'settings must be editable');
+  await shot(page, 'profile');
+  await page.close();
+});
+
+test('popup: create an account through the real backend, sign out, sign in', async () => {
+  const page = await open(`chrome-extension://${id}/popup/popup.html`);
+  await page.setViewportSize({ width: 360, height: 600 });
+  await shot(page, 'popup-out');
+  await page.fill('#auth-email', 'reader@example.com');
+  await page.fill('#auth-password', 'password1');
+  await page.click('#auth-signup');
+  await page.waitForSelector('#auth-signed-in:not([hidden])');
+  await shot(page, 'popup-in');
+  assert.ok((await getStore('authToken')).authToken);
+  await page.click('#auth-logout');
+  await page.waitForSelector('#auth-signed-out:not([hidden])');
+  await page.fill('#auth-email', 'reader@example.com');
+  await page.fill('#auth-password', 'wrong-password');
+  await page.click('#auth-login');
+  await page.waitForFunction(() => /invalid|incorrect/i.test(document.getElementById('auth-msg').textContent));
+  await page.fill('#auth-password', 'password1');
+  await page.click('#auth-login');
+  await page.waitForSelector('#auth-signed-in:not([hidden])');
+  await page.close();
+});
+
+test('adapt rewrites text, keeps links, then restores at once without another AI call', async () => {
+  await setStore({ extensionEnabled: true, userProfile: profile({ visual: { fontScale: 1.5 }, cognitive: { simplifyText: true } }) });
+  const page = await open();
+  await adapt(page); await adapted(page);
+  await page.waitForFunction((t) => document.getElementById('plain').textContent !== t, FIRST);
+  assert.equal(await page.textContent('#plain'), 'The committee approved the budget.');
+  assert.equal(await page.textContent('#linked'), 'The finance office published the annual report in spring.');
+  assert.equal(await page.getAttribute('#linked a', 'href'), '/report', 'the link must survive the rewrite');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('plain')).fontSize), '24px');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(255, 255, 255)', 'larger text must not force dark mode');
+  await shot(page, 'adapted');
+  const before = aiCalls;
+  await adapt(page); await adapted(page, false);
+  assert.equal(await page.textContent('#plain'), FIRST);
+  assert.equal(await page.evaluate(() => document.getElementById('linked').firstElementChild.id), 'link');
+  assert.equal(aiCalls, before);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('high contrast, dyslexia font and larger targets all take effect', async () => {
+  await setStore({ userProfile: profile({ visual: { highContrast: true }, cognitive: { dyslexicFont: true }, motor: { targetExpansion: true } }) });
+  const page = await open();
+  await adapt(page); await adapted(page);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 9, 11)');
+  assert.ok(await page.evaluate(async () => (await document.fonts.load('16px OpenDyslexic')).length > 0), 'font must really load');
+  assert.ok((await page.locator('#b').boundingBox()).height >= 44);
+  await shot(page, 'high-contrast');
+  await page.close();
+});
+
+test('assistant answers from the page and does not restyle it', async () => {
+  const page = await open();
+  await page.locator('#assistant-btn').click();
+  await page.locator('#adaptai-assistant-input').fill('What is this about?');
+  await shot(page, 'assistant-open');
+  await page.locator('#adaptai-assistant-send').click();
+  await page.getByText('It is about the budget.').waitFor({ timeout: 5000 });
+  await shot(page, 'assistant');
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-adaptai')), false);
+  await page.keyboard.press('Escape');
+  await page.locator('#adaptai-assistant-input').waitFor({ state: 'hidden' });
+  await page.close();
+});
+
+test('popup explains when the browser blocks changes to a page', async () => {
+  const popup = await open(`chrome-extension://${id}/popup/popup.html`);
+  await popup.click('#trigger-adapt'); // the active tab is this extension page, which cannot be changed
+  await popup.getByText('does not let extensions change this page').waitFor();
+  await popup.close();
+});
+
+test('signed out: settings still apply, text is untouched, and the reader is told why', async () => {
+  await sw.evaluate(() => chrome.storage.local.remove(['authToken', 'authEmail']));
+  await setStore({ userProfile: profile({ cognitive: { simplifyText: true } }) });
+  const page = await open();
+  await adapt(page); await adapted(page);
+  await page.getByText('Text not rewritten. Sign in').waitFor();
+  assert.equal(await page.textContent('#plain'), FIRST);
+  await page.close();
+});
+
+test('switching the extension off removes the toolbar and restores the page', async () => {
+  const page = await open();
+  await adapt(page); await adapted(page);
+  await setStore({ extensionEnabled: false });
+  await page.locator('#adaptai-widget-host').waitFor({ state: 'detached', timeout: 5000 });
+  await adapted(page, false);
+  await setStore({ extensionEnabled: true });
+  await page.locator('#adaptai-widget-host').waitFor({ state: 'attached', timeout: 5000 });
+  await page.close();
+});

@@ -1,245 +1,71 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AdaptAI — Profile & Preferences</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AdaptAI settings</title>
+  <link rel="stylesheet" href="../ui/ui.css">
   <style>
-    :root {
-  --accent: #2dd4bf;
-      --bg: #0b0d10;
-      --card-bg: #161a21;
-      --card-border: #262c36;
-      --text-bright: #f3f5f7;
-      --text-muted: #a8b0bc;
-      --text-dim: #8791a0;
-      --spring: cubic-bezier(0.16, 1, 0.3, 1);
-    }
-
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    }
-
-    body {
-      background-color: var(--bg);
-      color: var(--text-bright);
-      min-height: 100vh;
-      padding: 64px 32px;
-    }
-
-    .container {
-      max-width: 640px;
-      margin: 0 auto;
-    }
-
-    .nav-bar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 48px;
-      padding-bottom: 24px;
-      border-bottom: 1px solid var(--card-border);
-    }
-
-    .brand {
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 0.5px;
-      text-transform: uppercase;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .brand-mark {
-      width: 6px;
-      height: 6px;
-      background: var(--text-bright);
-      border-radius: 1px;
-    }
-
-    .nav-links {
-      display: flex;
-      gap: 24px;
-    }
-
-    .nav-link {
-      color: var(--text-muted);
-      text-decoration: none;
-      font-size: 12px;
-      font-weight: 500;
-      transition: color 0.2s;
-    }
-
-    .nav-link:hover { color: var(--text-bright); }
-
-    .profile-card {
-      background: var(--card-bg);
-      border: 1px solid var(--card-border);
-      border-radius: 8px;
-      padding: 40px;
-      margin-bottom: 32px;
-    }
-
-    .card-title {
-      font-size: 10px;
-      font-weight: 600;
-      color: var(--text-dim);
-      text-transform: uppercase;
-      letter-spacing: 1px;
-      margin-bottom: 12px;
-    }
-
-    .persona-name {
-      font-size: 22px;
-      font-weight: 600;
-      margin-bottom: 12px;
-      letter-spacing: -0.3px;
-    }
-
-    .persona-desc {
-      color: var(--text-muted);
-      font-size: 13px;
-      line-height: 1.6;
-      margin-bottom: 36px;
-    }
-
-    .score-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 12px;
-      margin-bottom: 36px;
-      border-top: 1px solid var(--card-border);
-      border-bottom: 1px solid var(--card-border);
-      padding: 24px 0;
-    }
-
-    .score-box .label {
-      font-size: 11px;
-      color: var(--text-muted);
-      font-weight: 400;
-    }
-
-    .score-box .value {
-      font-size: 18px;
-      font-weight: 600;
-      margin-top: 6px;
-      color: var(--text-bright);
-    }
-
-    .meter { height: 6px; border-radius: 999px; background: var(--card-border); margin-top: 10px; overflow: hidden; }
-    .meter > span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 0.6s var(--spring); }
-    .profile-card { background-image: radial-gradient(120% 80% at 0% 0%, rgba(45,212,191,0.07), transparent 60%); }
-    .brand-mark { background: var(--accent) !important; }
-
-    .action-row {
-      display: flex;
-      gap: 12px;
-    }
-
-    .btn-primary {
-      background: var(--accent);
-      color: #04201c;
-      border: none;
-      padding: 12px 20px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      text-decoration: none;
-      transition: opacity 0.2s;
-    }
-
-    .btn-primary:hover { opacity: 0.85; }
-
-    .btn-secondary {
-      background: transparent;
-      border: 1px solid var(--card-border);
-      color: var(--text-muted);
-      padding: 12px 20px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      text-decoration: none;
-      transition: color 0.2s, border-color 0.2s;
-    }
-
-    .btn-secondary:hover { color: var(--text-bright); border-color: var(--text-muted); }
-  
-/* shared polish: visible keyboard focus and reduced motion (this is an accessibility product) */
-:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 2px; }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
-}
-</style>
+    .page { max-width: 1040px; margin: 0 auto; padding: 48px 24px; }
+    header { display: flex; align-items: center; justify-content: space-between; }
+    #welcome { margin-top: 32px; padding: 16px 20px; border-radius: 12px; background: var(--mark); color: var(--on-mark); }
+    .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px; margin-top: 40px; align-items: start; }
+    h1 { font-size: 32px; }
+    h2 { font-size: 20px; margin: 32px 0 4px; }
+    .set { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 64px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+    label.set { cursor: pointer; }
+    .set small { display: block; font-size: 15px; color: var(--ink-2); }
+    .set input[type="range"] { flex: none; width: 160px; height: 28px; accent-color: var(--accent); }
+    output { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+    .preview { position: sticky; top: 24px; }
+    .preview h2 { margin-top: 8px; }
+    .preview .sample { margin-top: 12px; }
+    #save-msg { min-height: 24px; margin-top: 12px; }
+    details { margin-top: 32px; }
+    summary { cursor: pointer; }
+    #server-form { display: flex; gap: 8px; align-items: end; margin-top: 12px; }
+    #server-form .field { flex: 1; }
+    #server-msg { margin-top: 8px; }
+    @media (max-width: 800px) { .cols { grid-template-columns: minmax(0, 1fr); gap: 24px; } .preview { position: static; } }
+  </style>
 </head>
 <body>
-  <div class="container">
-    <div class="nav-bar">
-      <div class="brand">
-        <span class="brand-mark"></span>
-        <span>ADAPTAI</span>
-      </div>
-      <div class="nav-links">
-        <a href="https://github.com/ArrinPaul/AdaptAI" class="nav-link" target="_blank" rel="noopener">Project</a>
-        <a href="../onboarding/onboarding.html" class="nav-link">Assessment</a>
-      </div>
-    </div>
-
-    <div class="profile-card">
-      <div class="card-title">Active Persona</div>
-      <div class="persona-name" id="persona-name">High-Contrast Visual Assist</div>
-      <div class="persona-desc" id="persona-summary">
-        Calibrated for enhanced visual clarity. Applies contrast themes, scaled typography, and custom dyslexia-friendly line spacing dynamically.
-      </div>
-
-      <div class="score-grid">
-        <div class="score-box">
-          <div class="label">Visual</div>
-          <div class="value" id="score-visual">85 / 100</div>
-          <div class="meter" aria-hidden="true"><span id="meter-visual"></span></div>
+  <div class="page">
+    <header><span class="wordmark">Adapt<span>AI</span></span><a href="../onboarding/onboarding.html">Run setup again</a></header>
+    <p id="welcome" hidden>You are set up. Open any article and press Adapt in the corner, or Ctrl+Shift+A.</p>
+    <main class="cols">
+      <form id="settings-form">
+        <h1>Settings</h1>
+        <h2>Seeing</h2>
+        <label class="set"><span>High contrast<small>Light text on a near-black page</small></span><input type="checkbox" class="switch" role="switch" id="high-contrast"></label>
+        <label class="set"><span>Text size <output id="font-scale-out"></output></span><input type="range" id="font-scale" min="1" max="2" step="0.1"></label>
+        <label class="set"><span>Line spacing <output id="line-height-out"></output></span><input type="range" id="line-height" min="1.2" max="2.4" step="0.2"></label>
+        <h2>Reading</h2>
+        <label class="set"><span>Plain language<small>Sends the text of pages you adapt to an AI service. Needs an account, from the AdaptAI menu</small></span><input type="checkbox" class="switch" role="switch" id="simplify"></label>
+        <label class="set"><span>OpenDyslexic letters</span><input type="checkbox" class="switch" role="switch" id="dyslexic"></label>
+        <label class="set"><span>Reading voice speed <output id="speech-rate-out"></output></span><input type="range" id="speech-rate" min="0.5" max="2" step="0.1"></label>
+        <h2>Clicking</h2>
+        <label class="set"><span>Larger buttons<small>Buttons and links get more space around them</small></span><input type="checkbox" class="switch" role="switch" id="targets"></label>
+      </form>
+      <div class="preview">
+        <h2>Preview</h2>
+        <div class="sample" id="sample">
+          <p>The council approved the new library budget on Tuesday. The building will open two hours longer each day from March. <a href="#sample">Read the full plan</a></p>
+          <button type="button">Share</button>
         </div>
-        <div class="score-box">
-          <div class="label">Cognitive</div>
-          <div class="value" id="score-cognitive">90 / 100</div>
-          <div class="meter" aria-hidden="true"><span id="meter-cognitive"></span></div>
-        </div>
-        <div class="score-box">
-          <div class="label">Motor</div>
-          <div class="value" id="score-motor">95 / 100</div>
-          <div class="meter" aria-hidden="true"><span id="meter-motor"></span></div>
-        </div>
+        <p class="msg" id="save-msg" role="status"></p>
       </div>
-
-      <div style="margin-bottom: 24px; border-top: 1px solid var(--card-border); padding-top: 24px;">
-        <div class="card-title">AI Personalization Recommendations</div>
-        <ul id="recommendations-list" style="list-style: none; padding: 0; margin-top: 12px; display: flex; flex-direction: column; gap: 10px;">
-          <li style="font-size: 13px; color: var(--text-muted); line-height: 1.5; background: rgba(255,255,255,0.03); padding: 10px 14px; border-radius: 6px; border: 1px solid var(--card-border);">
-            • Enforce Dark Zinc High-Contrast background (#0b0d10) and white text hierarchy.
-          </li>
-          <li style="font-size: 13px; color: var(--text-muted); line-height: 1.5; background: rgba(255,255,255,0.03); padding: 10px 14px; border-radius: 6px; border: 1px solid var(--card-border);">
-            • Apply 1.5x typography font scaling and expanded paragraph line spacing.
-          </li>
-        </ul>
-      </div>
-
-      <div class="action-row">
-        <a href="../onboarding/onboarding.html" class="btn-primary">Recalibrate profile</a>
-      </div>
-    </div>
+    </main>
+    <details>
+      <summary>Server address</summary>
+      <form id="server-form">
+        <label class="field"><span>Leave empty for this computer (localhost:8787)</span><input type="url" id="backend-url" placeholder="https://"></label>
+        <button class="btn">Save</button>
+      </form>
+      <p class="msg" id="server-msg" role="status"></p>
+    </details>
   </div>
-
-
-  <script src="profile-page.js"></script>
+  <script src="../lib/core.js"></script>
+  <script src="profile.js"></script>
 </body>
 </html>
-
-

@@ -4,11 +4,16 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "test": "node --test",
-    "check": "node --check extension/background.js && node --check extension/content.js && node --check extension/lib/core.js && node --check server/index.js",
-    "start": "node server/index.js"
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "check": "node scripts/check.js",
+    "test": "node --test \"test/*.test.js\"",
+    "test:e2e": "node --test e2e/extension.e2e.js"
   },
   "devDependencies": {
-    "jsdom": "^31.3.0"
+    "jsdom": "^31.3.0",
+    "playwright-core": "^1.66.1"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }

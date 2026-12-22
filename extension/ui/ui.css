@@ -1,0 +1,66 @@
+/* Shared tokens and controls for the popup, onboarding, preferences and landing page. */
+@font-face { font-family: 'Atkinson'; font-weight: 400; font-display: swap; src: url('../fonts/atkinson-400.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson'; font-weight: 700; font-display: swap; src: url('../fonts/atkinson-700.woff2') format('woff2'); }
+@font-face { font-family: 'OpenDyslexic'; font-weight: 400; font-display: swap; src: url('../fonts/opendyslexic-400.woff2') format('woff2'); }
+@font-face { font-family: 'OpenDyslexic'; font-weight: 700; font-display: swap; src: url('../fonts/opendyslexic-700.woff2') format('woff2'); }
+
+:root {
+  color-scheme: light dark;
+  --page: #f3f5f8; --surface: #ffffff; --raised: #e9ecf2;
+  --ink: #172033; --ink-2: #4a556b;
+  --line: rgba(23, 32, 51, .12); --edge: #7d879b;
+  --accent: #2446a8; --on-accent: #ffffff;
+  --mark: #ffe16b; --on-mark: #172033; /* the highlighter: only for what is chosen or on */
+  --bad: #a8261d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #14161b; --surface: #1c1f26; --raised: #272b34;
+    --ink: #eef0f4; --ink-2: #b4bac6;
+    --line: rgba(238, 240, 244, .12); --edge: #7b8495;
+    --accent: #a9bdf7; --on-accent: #14161b;
+    --bad: #f5a29b;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; }
+body { background: var(--page); color: var(--ink); font: 400 16px/1.5 'Atkinson', system-ui, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+h1, h2, h3 { font-weight: 700; line-height: 1.2; text-wrap: balance; }
+a { color: var(--accent); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.wordmark { font-weight: 700; font-size: 18px; color: var(--ink); text-decoration: none; }
+.wordmark span { background: var(--mark); color: var(--on-mark); padding: 0 4px; margin-left: 1px; border-radius: 2px; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border: 1px solid var(--edge); border-radius: 8px; background: transparent; color: var(--ink); text-decoration: none; cursor: pointer; transition: background-color .12s ease-out; }
+.btn:hover { background: var(--raised); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn-main { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.btn-main:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+
+.field { display: block; }
+.field > span { display: block; margin-bottom: 4px; font-size: 15px; }
+.field input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); }
+.msg { font-size: 15px; color: var(--ink-2); }
+.msg.error { color: var(--bad); }
+
+/* On/off switch: a real checkbox, so it works with a keyboard and a screen reader. */
+.switch { appearance: none; position: relative; flex: none; width: 48px; height: 28px; border: 1px solid var(--edge); border-radius: 14px; background: var(--surface); cursor: pointer; transition: background-color .12s ease-out; }
+.switch::after { content: ''; position: absolute; top: 4px; left: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--ink-2); transition: transform .12s ease-out; }
+.switch:checked { background: var(--mark); border-color: var(--on-mark); }
+.switch:checked::after { transform: translateX(20px); background: var(--on-mark); }
+@media (prefers-color-scheme: dark) { .switch:checked { border-color: var(--mark); } }
+
+/* What the settings do to a paragraph. Used on the preferences and landing pages. */
+.sample { padding: 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.sample p { font-size: calc(16px * var(--s, 1)); line-height: var(--l, 1.4); }
+.sample.contrast { background: #09090b; color: #f4f4f5; border-color: #f4f4f5; }
+.sample.contrast a { color: #93c5fd; }
+.sample.dyslexic { font-family: 'OpenDyslexic', sans-serif; }
+.sample button { margin-top: 16px; padding: 2px 8px; border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit; font-size: 14px; }
+.sample.targets button { min-height: 44px; min-width: 44px; padding: 0 20px; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }

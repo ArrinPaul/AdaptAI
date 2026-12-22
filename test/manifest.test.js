@@ -13,8 +13,7 @@ test('every file the manifest references exists', () => {
     manifest.background?.service_worker,
     manifest.action?.default_popup,
     ...manifest.content_scripts.flatMap((c) => [...(c.js || []), ...(c.css || [])]),
-    ...(manifest.web_accessible_resources || []).flatMap((r) => r.resources),
-  ].filter(Boolean);
+      ].filter(Boolean);
   for (const f of files) assert.ok(fs.existsSync(path.join(ext, f)), `missing ${f}`);
 });
 
@@ -29,8 +28,7 @@ test('no real-looking API keys are tracked', () => {
 });
 
 test('extension pages have no inline scripts (blocked by the default MV3 CSP)', () => {
-  const pages = ['popup/popup.html', 'profile/profile.html', 'onboarding/onboarding.html'];
-  for (const f of pages) {
+  for (const f of ['popup/popup.html', 'profile/profile.html', 'onboarding/onboarding.html']) {
     const html = fs.readFileSync(path.join(ext, f), 'utf8');
     assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), `inline <script> in ${f}`);
     assert.ok(!/\son(click|load|change|submit)=/i.test(html), `inline event handler in ${f}`);

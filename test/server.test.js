@@ -62,7 +62,7 @@ test('AI routes need a valid token', async (t) => {
 
 test('falls back to Groq when Gemini errors or returns the wrong number of paragraphs', async (t) => {
   for (const bad of [{ ok: false, status: 500 }, gemini('{"paragraphs":["only one"]}')]) {
-    const { call, signup } = await start(t, async (url) => (url.includes('google') ? bad : groq(GOOD)));
+    const { call, signup } = await start(t, async (url) => (new URL(url).hostname.endsWith('.googleapis.com') ? bad : groq(GOOD)));
     assert.deepEqual((await call('/ai/rewrite', REWRITE, await signup())).body.paragraphs, ['1', '2']);
   }
 });
@@ -95,7 +95,7 @@ test('CORS allows extensions only; oversized bodies are rejected', async (t) => 
 function mailbox() {
   const codes = [];
   const fetchImpl = async (url, opt) => {
-    if (!url.includes('resend.com')) return gemini(GOOD);
+    if (new URL(url).hostname !== 'api.resend.com') return gemini(GOOD);
     codes.push(JSON.parse(opt.body).text.match(/\d{6}/)[0]);
     return { ok: true, json: async () => ({}) };
   };

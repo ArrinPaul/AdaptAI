@@ -22,6 +22,7 @@ test('the website sets no cookies, stores nothing and loads nothing from elsewhe
   for (const file of ['index.html', 'privacy.html', 'terms.html', 'cookies.html']) {
     const html = read(file);
     assert.doesNotMatch(html, /document\.cookie|localStorage|sessionStorage|indexedDB/, file);
-    assert.doesNotMatch(html, /<(script|link|img|iframe)[^>]+(src|href)="https?:/, file);
+    assert.doesNotMatch(html.replace(/<link rel="canonical"[^>]*>/, ''), /<(script|link|img|iframe)[^>]+(src|href)="https?:/, file);
+    assert.doesNotMatch(html, /href="[^"]*\.html"/, `${file}: link to the short address, like /privacy`);
   }
 });

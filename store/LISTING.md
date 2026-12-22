@@ -38,7 +38,7 @@ AdaptAI has no ads and no tracking. Page text is sent only when you ask for an A
 
 **Data use form:** collects email address and password (account), and website content (only when an AI feature is used). Not sold, not used for anything else.
 
-**Privacy policy:** https://arrinpaul.github.io/AdaptAI/privacy.html
+**Privacy policy:** https://arrinpaul.github.io/AdaptAI/privacy
 
 ## Before you submit
 

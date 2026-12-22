@@ -585,7 +585,7 @@ function mountToolbar() {
         <b id="consent-title">Send text from pages to an AI service?</b>
         <p>To rewrite, explain or answer, the text you ask about goes to the AdaptAI server, then to Google Gemini or Groq. They may process it in other countries.</p>
         <p>It happens only when you press Plain language, Explain or Ask, or Adapt with plain language on. Do not use it on private pages. You can turn it off in settings.</p>
-        <a href="https://arrinpaul.github.io/AdaptAI/privacy.html" target="_blank" rel="noopener">Privacy policy</a>
+        <a href="https://arrinpaul.github.io/AdaptAI/privacy" target="_blank" rel="noopener">Privacy policy</a>
         <div><button class="yes" id="consent-yes">Agree</button><button class="no" id="consent-no">Not now</button></div>
       </section>
       <div class="status" id="status" role="status" hidden></div>

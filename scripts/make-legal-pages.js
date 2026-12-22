@@ -7,7 +7,7 @@ const PAGES = { 'PRIVACY.md': 'privacy.html', 'TERMS.md': 'terms.html', 'COOKIES
 
 const inline = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
   .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-  .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, url) => `<a href="${PAGES[url] || url}">${text}</a>`);
+  .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, text, url) => `<a href="${PAGES[url]?.replace('.html', '') || url}">${text}</a>`);
 
 function toHtml(markdown) {
   return markdown.replace(/\r/g, '').trim().split(/\n\n+/).map((block) => {
@@ -22,12 +22,15 @@ function toHtml(markdown) {
   }).join('\n      ');
 }
 
-const page = (markdown) => `<!doctype html>
+// GitHub Pages serves privacy.html at /privacy, so links use the short address.
+const SITE = 'https://arrinpaul.github.io/AdaptAI';
+const page = (markdown, file) => `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${markdown.match(/^# (.*)/)[1].trim()} | AdaptAI</title>
+  <link rel="canonical" href="${SITE}/${file.replace('.html', '')}">
   <link rel="icon" href="extension/icons/32.png">
   <link rel="stylesheet" href="extension/ui/ui.css">
   <style>
@@ -48,15 +51,15 @@ const page = (markdown) => `<!doctype html>
 </head>
 <body>
   <div class="wrap">
-    <nav aria-label="Main"><a class="wordmark" href="index.html">Adapt<span>AI</span></a><a href="https://github.com/ArrinPaul/AdaptAI">GitHub</a></nav>
+    <nav aria-label="Main"><a class="wordmark" href="./">Adapt<span>AI</span></a><a href="https://github.com/ArrinPaul/AdaptAI">GitHub</a></nav>
     <main>
       ${toHtml(markdown)}
     </main>
-    <footer><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="cookies.html">Cookies</a></footer>
+    <footer><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="cookies">Cookies</a></footer>
   </div>
 </body>
 </html>
 `;
-const build = () => Object.entries(PAGES).map(([from, to]) => [to, page(fs.readFileSync(path.join(root, from), 'utf8'))]);
+const build = () => Object.entries(PAGES).map(([from, to]) => [to, page(fs.readFileSync(path.join(root, from), 'utf8'), to)]);
 module.exports = { build };
 if (require.main === module) for (const [to, html] of build()) fs.writeFileSync(path.join(root, to), html);

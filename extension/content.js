@@ -234,7 +234,8 @@ async function sendToAi(message) {
 // Shown once, before anything is sent. Closing it or doing nothing means no.
 function askConsent() {
   ui.consent.hidden = false;
-  ui.consentYes.focus();
+  setStatus('');
+  ui.consent.focus(); // not a button, so a stray Enter cannot agree
   return new Promise((resolve) => {
     const answer = async (yes) => {
       if (yes) await chrome.storage.local.set({ aiConsent: { version: AI_CONSENT_VERSION, date: new Date().toISOString() } });
@@ -534,6 +535,7 @@ textarea::placeholder { color: var(--ink-2); opacity: 1; }
 #explain-btn { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 2px 8px rgba(10,14,24,.3); }
 .card { width: 320px; max-width: calc(100vw - 16px); padding: 8px 8px 16px 16px; border-radius: 12px; text-align: left; }
 .consent { display: grid; gap: 8px; width: 360px; padding: 16px; }
+.consent:focus { outline: none; }
 .consent a { color: var(--accent); }
 .consent div { justify-content: flex-start; margin-top: 4px; }
 .consent .yes { background: var(--accent); color: var(--on-accent); font-weight: 700; }
@@ -579,7 +581,7 @@ function mountToolbar() {
         </div>
       </section>
       <section class="tip" id="tip" aria-label="How to use AdaptAI" hidden><p id="tip-text"></p><button id="tip-close">Got it</button></section>
-      <section class="card consent" id="consent" role="alertdialog" aria-labelledby="consent-title" hidden>
+      <section class="card consent" id="consent" role="alertdialog" aria-labelledby="consent-title" tabindex="-1" hidden>
         <b id="consent-title">Send text from pages to an AI service?</b>
         <p>To rewrite, explain or answer, the text you ask about goes to the AdaptAI server, then to Google Gemini or Groq. They may process it in other countries.</p>
         <p>It happens only when you press Plain language, Explain or Ask, or Adapt with plain language on. Do not use it on private pages. You can turn it off in settings.</p>

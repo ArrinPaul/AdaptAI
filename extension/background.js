@@ -4,7 +4,18 @@
 import './env.js';
 import './lib/core.js';
 
-const { buildSystemPrompt, validatePersonalizationPayload, localRewrite } = self.AdaptCore;
+const { buildSystemPrompt, validatePersonalizationPayload, localRewrite, sanitizeCssUpdates, capText } = self.AdaptCore;
+
+// Per-tab cooldown so a page or a loop cannot burn the API quota.
+const COOLDOWN_MS = 10000;
+const lastCallByTab = new Map();
+function tooSoon(tabId) {
+  const now = Date.now();
+  if (now - (lastCallByTab.get(tabId) ?? 0) < COOLDOWN_MS) return true;
+  lastCallByTab.set(tabId, now);
+  return false;
+}
+chrome.tabs.onRemoved.addListener((id) => lastCallByTab.delete(id));
 
 // Environment Variable Configuration Placeholder
 self.ENV = self.ENV || {
@@ -115,9 +126,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         console.log("[AdaptAI Service Worker] Extension is OFF. Ignoring process_with_ai request.");
         return;
       }
-      if (typeof handleAiProcessRequest === 'function') {
-        handleAiProcessRequest(request.pageText, tabId);
+      if (tabId !== null && tooSoon(tabId)) {
+        console.warn("[AdaptAI Service Worker] Rate limited.");
+        return;
       }
+      handleAiProcessRequest(capText(request.pageText), tabId);
     });
   }
 
@@ -456,7 +469,7 @@ async function handleAiProcessRequest(pageText, tabId) {
   const cognitive = profile.cognitive || {};
   const motor = profile.motor || {};
 
-  if (!transformationData.cssUpdates) transformationData.cssUpdates = {};
+  transformationData.cssUpdates = sanitizeCssUpdates(transformationData.cssUpdates);
 
   if (visual.highContrast) {
     transformationData.cssUpdates["--adapt-bg-color"] = "#09090b";

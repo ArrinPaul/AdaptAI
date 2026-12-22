@@ -1,6 +1,7 @@
 // The website in a real browser, served the way GitHub Pages does: /privacy gives privacy.html.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -8,14 +9,18 @@ const { chromium } = require('playwright-core');
 
 const ROOT = path.join(__dirname, '..');
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2' };
+// Only the project's own files, by the address each one gets on GitHub Pages.
+const files = new Map([['/AdaptAI/', path.join(ROOT, 'index.html')]]);
+for (const name of execFileSync('git', ['ls-files'], { cwd: ROOT }).toString().split('\n').filter(Boolean)) {
+  files.set(`/AdaptAI/${name}`, path.join(ROOT, name));
+  if (/^[a-z]+\.html$/.test(name)) files.set(`/AdaptAI/${name.slice(0, -5)}`, path.join(ROOT, name));
+}
 let server, browser, base;
 
 test.before(async () => {
   server = http.createServer((q, r) => {
-    let file = path.join(ROOT, q.url.replace('/AdaptAI/', '/').split('?')[0]);
-    if (q.url === '/AdaptAI/') file = path.join(ROOT, 'index.html');
-    else if (!path.extname(file)) file += '.html';
-    if (!fs.existsSync(file)) { r.statusCode = 404; r.end(); return; }
+    const file = files.get(q.url.split('?')[0]);
+    if (!file) { r.statusCode = 404; r.end(); return; }
     r.setHeader('Content-Type', TYPES[path.extname(file)] || 'text/plain');
     r.end(fs.readFileSync(file));
   });

@@ -7,8 +7,9 @@ const groq = (text) => ({ ok: true, json: async () => ({ choices: [{ message: { 
 const REWRITE = { paragraphs: ['One.', 'Two.'] };
 const GOOD = '{"paragraphs":["1","2"]}';
 
-async function start(t, fetchImpl = async () => gemini(GOOD), env = {}) {
-  const server = createApp({ env: { TOKEN_SECRET: 'test-secret-1234567890', GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q', ...env }, usersFile: ':memory:', fetchImpl });
+async function start(t, fetchImpl = async () => gemini(GOOD), env = {}, usersFile = ':memory:') {
+  t.mock.method(console, 'log', () => {});
+  const server = createApp({ env: { TOKEN_SECRET: 'test-secret-1234567890', GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q', ...env }, usersFile, fetchImpl });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => { server.close(); server.closeAllConnections(); });
   t.mock.method(console, 'warn', () => {});
@@ -88,4 +89,74 @@ test('CORS allows extensions only; oversized bodies are rejected', async (t) => 
   assert.equal(await origin('https://evil.example'), null);
   assert.equal(await origin('chrome-extension://abc'), 'chrome-extension://abc');
   assert.equal((await call('/auth/login', { email: 'a@b.co', password: 'x'.repeat(70000) })).status, 413);
+});
+
+// Catches the emails instead of sending them.
+function mailbox() {
+  const codes = [];
+  const fetchImpl = async (url, opt) => {
+    if (!url.includes('resend.com')) return gemini(GOOD);
+    codes.push(JSON.parse(opt.body).text.match(/\d{6}/)[0]);
+    return { ok: true, json: async () => ({}) };
+  };
+  return { codes, fetchImpl };
+}
+const MAIL = { RESEND_API_KEY: 'r', MAIL_FROM: 'AdaptAI <hi@example.com>' };
+
+test('with email set up, AI needs a confirmed address', async (t) => {
+  const { codes, fetchImpl } = mailbox();
+  const { call, signup } = await start(t, fetchImpl, MAIL);
+  const token = await signup();
+  assert.equal((await call('/ai/rewrite', REWRITE, token)).status, 403);
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: 'nope' })).status, 400);
+  assert.equal((await call('/auth/verify', { email: 'other@b.co', code: codes[0] })).status, 400, 'a code works for one address only');
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: codes[0] })).status, 200);
+  assert.equal((await call('/ai/rewrite', REWRITE, token)).status, 200);
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: codes[0] })).status, 400, 'a code works once');
+});
+
+test('password reset signs out old sessions; codes cannot be guessed; unknown emails are not revealed', async (t) => {
+  const { codes, fetchImpl } = mailbox();
+  const { call, signup } = await start(t, fetchImpl, MAIL);
+  const old = await signup();
+  assert.deepEqual((await call('/auth/forgot', { email: 'nobody@b.co' })).body, (await call('/auth/forgot', { email: 'a@b.co' })).body);
+  for (let i = 0; i < 5; i++) await call('/auth/reset', { email: 'a@b.co', code: 'x', password: 'password2' });
+  assert.equal((await call('/auth/reset', { email: 'a@b.co', code: codes.at(-1), password: 'password2' })).status, 400, 'five wrong tries end the code');
+  await call('/auth/forgot', { email: 'a@b.co' });
+  const fresh = await call('/auth/reset', { email: 'a@b.co', code: codes.at(-1), password: 'password2' });
+  assert.equal(fresh.status, 200);
+  assert.equal((await call('/ai/rewrite', REWRITE, old)).status, 401);
+  assert.equal((await call('/ai/rewrite', REWRITE, fresh.body.token)).status, 200);
+  assert.equal((await call('/auth/login', { email: 'a@b.co', password: 'password1' })).status, 401);
+});
+
+test('deleting an account needs the password and really removes it', async (t) => {
+  const { call, signup } = await start(t);
+  const token = await signup();
+  assert.equal((await call('/auth/delete', { email: 'a@b.co', password: 'wrong-one' })).status, 401);
+  assert.equal((await call('/auth/delete', { email: 'a@b.co', password: 'password1' })).status, 200);
+  assert.equal((await call('/ai/rewrite', REWRITE, token)).status, 401);
+  assert.equal((await call('/auth/login', { email: 'a@b.co', password: 'password1' })).status, 401);
+});
+
+test('daily limits: per person, and a cap for everyone together', async (t) => {
+  const { call, signup } = await start(t, undefined, { DAILY_PER_USER: '2', DAILY_TOTAL: '3' });
+  const [a, b] = [await signup(), await signup('c@d.co')];
+  const status = async (token) => (await call('/ai/rewrite', REWRITE, token)).status;
+  assert.deepEqual([await status(a), await status(a), await status(a)], [200, 200, 429]);
+  assert.deepEqual([await status(b), await status(b)], [200, 503]);
+});
+
+test('a database from the previous version keeps its accounts', async (t) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const file = require('node:path').join(require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'adaptai-')), 'u.db');
+  const db = new DatabaseSync(file);
+  const crypto = require('node:crypto');
+  db.exec('CREATE TABLE users (email TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL, created TEXT NOT NULL) STRICT');
+  db.prepare('INSERT INTO users VALUES (?, ?, ?, ?)').run('a@b.co', 's', crypto.scryptSync('password1', 's', 64).toString('hex'), '');
+  db.close();
+  const { call } = await start(t, undefined, MAIL, file);
+  const { status, body } = await call('/auth/login', { email: 'a@b.co', password: 'password1' });
+  assert.equal(status, 200);
+  assert.equal(body.verified, true);
 });

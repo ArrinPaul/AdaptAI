@@ -1,787 +1,333 @@
-// content.js - Track A Implementation Skeleton
+// Runs in every page: applies the reader's settings, and shows the toolbar and the assistant.
+const { normalizeProfile, fitParagraphs, MAX_PARAGRAPHS } = self.AdaptCore;
+const HOST_ID = 'adaptai-widget-host';
 
-// -------------------------------------------------------------
-// MOCK RESPONSE FOR TRACK A PARALLEL TESTING
-// -------------------------------------------------------------
-const mockGeminiResponse = {
-  cssUpdates: {
-    "--adapt-font-scale": "1.4",
-    "--adapt-bg-color": "#09090b",
-    "--adapt-text-color": "#f4f4f5",
-    "--adapt-line-height": "1.6"
-  },
-  simplifiedText: [],
-  voiceIntent: null
+// ---------------------------------------------------------------
+// Adapting the page
+// ---------------------------------------------------------------
+const root = document.documentElement;
+let originals = [];      // [{ el, nodes }] so links and their event listeners come back exactly
+let adapted = false;
+let run = 0;             // goes up on every adapt/restore, so a late AI reply is ignored
+let lastRewrite = null;  // { key, paragraphs } so adapting again does not call the AI again
+
+const isVisible = (el) => (el.checkVisibility ? el.checkVisibility() : true);
+
+// Paragraphs and prose list items worth rewriting. Media, code and controls are never touched.
+function getTargets() {
+  const found = [];
+  for (const el of document.querySelectorAll('p, main li, article li')) {
+    if (found.length === MAX_PARAGRAPHS) break;
+    if (el.closest('nav, footer, [contenteditable="true"], pre')) continue;
+    if (el.querySelector('p, ul, ol, div, table, img, svg, video, iframe, input, button, select, textarea, code, math')) continue;
+    if (el.textContent.trim().length > 40 && isVisible(el)) found.push(el);
+  }
+  return found;
+}
+const textOf = (el) => el.textContent.trim().replace(/\s+/g, ' ');
+
+// Puts new text in a paragraph and re-links any original link whose words are still there.
+function replaceText(el, text) {
+  originals.push({ el, nodes: [...el.childNodes] });
+  const parts = [];
+  let rest = text;
+  for (const link of el.querySelectorAll('a[href]')) {
+    const label = textOf(link);
+    const at = label.length > 1 ? rest.toLowerCase().indexOf(label.toLowerCase()) : -1;
+    if (at === -1) continue;
+    const copy = link.cloneNode(false);
+    copy.textContent = rest.slice(at, at + label.length);
+    parts.push(rest.slice(0, at), copy);
+    rest = rest.slice(at + label.length);
+  }
+  el.replaceChildren(...parts, rest);
+}
+
+function applySettings(profile) {
+  const p = normalizeProfile(profile);
+  const flags = ['on'];
+  if (p.visual.highContrast) flags.push('dark');
+  if (p.visual.fontScale > 1) { flags.push('scale'); root.style.setProperty('--adaptai-scale', p.visual.fontScale); }
+  if (p.visual.lineHeight) { flags.push('lines'); root.style.setProperty('--adaptai-lines', p.visual.lineHeight); }
+  if (p.cognitive.dyslexicFont) flags.push('font');
+  if (p.motor.targetExpansion) flags.push('targets');
+  root.dataset.adaptai = flags.join(' ');
+}
+
+function restorePage() {
+  run++;
+  adapted = false;
+  delete root.dataset.adaptai;
+  root.style.removeProperty('--adaptai-scale');
+  root.style.removeProperty('--adaptai-lines');
+  for (const { el, nodes } of originals) el.replaceChildren(...nodes);
+  originals = [];
+  window.speechSynthesis?.cancel();
+  setStatus('');
+  updateToolbar();
+}
+
+async function adaptPage() {
+  const thisRun = ++run;
+  const { userProfile } = await chrome.storage.local.get('userProfile');
+  if (thisRun !== run) return;
+  adapted = true;
+  applySettings(userProfile);
+  updateToolbar();
+
+  // Page text leaves the browser only when the reader asked for plain language.
+  if (!normalizeProfile(userProfile).cognitive.simplifyText) return;
+  const targets = getTargets();
+  const paragraphs = fitParagraphs(targets.map(textOf));
+  if (!paragraphs.length) return;
+  const key = JSON.stringify(paragraphs);
+  if (lastRewrite?.key !== key) {
+    setStatus('Rewriting in plain language');
+    const reply = await send({ action: 'rewrite', paragraphs });
+    if (thisRun !== run) return;
+    if (!reply.ok) { setStatus(`Text not rewritten. ${reply.error}`, 8000); return; }
+    lastRewrite = { key, paragraphs: reply.paragraphs };
+  }
+  lastRewrite.paragraphs.forEach((text, i) => { if (text) replaceText(targets[i], text); });
+  setStatus('Rewritten by AI. Restore shows the original', 6000);
+}
+
+const toggleAdapt = () => (adapted ? restorePage() : adaptPage());
+
+// Page colours, dark colours, light colours, and back.
+function cycleTheme() {
+  const flags = (root.dataset.adaptai || '').split(' ').filter(Boolean);
+  const now = flags.find((f) => f === 'dark' || f === 'light');
+  const next = { undefined: 'dark', dark: 'light', light: null }[now];
+  const rest = flags.filter((f) => f !== now);
+  if (next) rest.push(next);
+  if (rest.length) root.dataset.adaptai = rest.join(' '); else delete root.dataset.adaptai;
+  setStatus({ dark: 'Dark colours', light: 'Light colours' }[next] || 'Page colours', 2000);
+}
+
+// Never rejects: { ok: true, ... } or { ok: false, error }.
+async function send(message) {
+  try { return await chrome.runtime.sendMessage(message) || { ok: false, error: 'No reply' }; }
+  catch { return { ok: false, error: 'AdaptAI was updated. Reload this page' }; }
+}
+
+// ---------------------------------------------------------------
+// Reading aloud: the selection, or the text on the page as it is now
+// ---------------------------------------------------------------
+let speech = 'idle'; // idle | playing | paused
+function setSpeech(state) { speech = state; updateToolbar(); }
+
+async function toggleSpeech() {
+  const synth = window.speechSynthesis;
+  if (!synth) { setStatus('This browser cannot read aloud', 4000); return; }
+  if (speech === 'playing') { synth.pause(); setSpeech('paused'); return; }
+  if (speech === 'paused') { synth.resume(); setSpeech('playing'); return; }
+
+  const selected = window.getSelection().toString().trim();
+  const parts = selected ? [selected] : getTargets().map(textOf);
+  if (!parts.length) { setStatus('No text found to read', 4000); return; }
+  const { userProfile } = await chrome.storage.local.get('userProfile');
+  const rate = normalizeProfile(userProfile).audio.speechRate;
+  synth.cancel();
+  setSpeech('playing');
+  // One utterance per paragraph: Chrome cuts off a single long one.
+  parts.forEach((part, i) => {
+    const u = new SpeechSynthesisUtterance(part);
+    u.rate = rate;
+    if (i === parts.length - 1) u.onend = () => setSpeech('idle');
+    u.onerror = () => setSpeech('idle');
+    synth.speak(u);
+  });
+}
+
+// ---------------------------------------------------------------
+// Toolbar and assistant, in a shadow root so page styles cannot reach them
+// ---------------------------------------------------------------
+const icon = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+const ICONS = {
+  listen: icon('<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>'),
+  contrast: icon('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>'),
+  ask: icon('<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.5A8 8 0 1 1 21 12z"/>'),
+  close: icon('<path d="M6 6l12 12M18 6 6 18"/>'),
+  send: icon('<path d="M12 19V5M6 11l6-6 6 6"/>'),
 };
 
-// -------------------------------------------------------------
-// SUB-TASK A2: DOM SCRAPER ENGINE
-// -------------------------------------------------------------
-// One list of target paragraphs, used by scrape, apply and restore so their indexes always agree.
-const MAX_PARAGRAPHS = 15;
-function getTargetParagraphs() {
-  return Array.from(document.querySelectorAll('p'))
-    .filter(el => {
-      if (el.closest('#adaptai-toolbar') || el.closest('#adaptai-widget-host') || el.closest('#adaptai-assistant-overlay')) return false;
-      return el.innerText.trim().length > 20;
-    })
-    .slice(0, MAX_PARAGRAPHS);
-}
+const WIDGET_CSS = `
+:host { --surface: #fff; --raised: #f1f3f7; --ink: #172033; --ink-2: #4a556b; --line: rgba(23,32,51,.14); --edge: #7d879b; --accent: #2446a8; --on-accent: #fff; --mark: #ffe16b; }
+@media (prefers-color-scheme: dark) { :host { --surface: #1c1f26; --raised: #272b34; --ink: #eef0f4; --ink-2: #b4bac6; --line: rgba(238,240,244,.14); --edge: #7b8495; --accent: #a9bdf7; --on-accent: #14161b; } }
+* { box-sizing: border-box; margin: 0; font: inherit; letter-spacing: normal; }
+[hidden] { display: none !important; }
+.wrap { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw - 32px); font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); text-align: left; }
+.bar, .panel, .status { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(10,14,24,.16); }
+.bar { display: flex; gap: 4px; padding: 4px; border-radius: 12px; }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; transition: background-color .12s ease-out; }
+button:hover { background: var(--raised); }
+button:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+button[aria-pressed="true"] { background: var(--mark); color: #172033; }
+button:disabled { opacity: .5; cursor: default; }
+svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.main { font-weight: 700; }
+.status { padding: 8px 12px; border-radius: 8px; font-size: 14px; max-width: 320px; }
+.panel { display: flex; flex-direction: column; width: 360px; max-width: 100%; height: min(520px, calc(100vh - 96px)); border-radius: 12px; overflow: hidden; }
+.head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); font-weight: 700; }
+.icon { width: 40px; padding: 0; }
+.log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+.intro { color: var(--ink-2); }
+.asks { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 12px; }
+.asks button { border: 1px solid var(--edge); }
+.q { align-self: flex-end; max-width: 88%; padding: 8px 12px; border-radius: 8px; background: var(--raised); }
+.a { white-space: pre-wrap; overflow-wrap: anywhere; }
+.a.wait, .a.err { color: var(--ink-2); }
+.foot { padding: 12px; border-top: 1px solid var(--line); }
+.quote { margin-bottom: 8px; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.quote mark { background: var(--mark); color: #172033; padding: 0 2px; }
+.row { display: flex; gap: 8px; align-items: flex-end; }
+textarea { flex: 1; min-height: 40px; max-height: 120px; padding: 8px 12px; resize: none; border: 1px solid var(--edge); border-radius: 8px; background: transparent; color: var(--ink); field-sizing: content; }
+textarea::placeholder { color: var(--ink-2); opacity: 1; }
+.go { background: var(--accent); color: var(--on-accent); }
+.go:hover { background: var(--accent); opacity: .9; }
+@media (max-width: 420px) { .bar .label { display: none; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+`;
 
-function scrapePageDOM() {
-  try {
-    const pElements = getTargetParagraphs();
+let ui = null; // element lookup inside the shadow root, or null when the extension is off
+let selectedText = '';
+let asking = false;
+let statusTimer;
 
-    const paragraphs = pElements.map(p => p.innerText.trim().replace(/\s+/g, ' '));
-
-    const pageMeta = {
-      domain: window.location.hostname,
-      title: document.title,
-      paragraphs: paragraphs,
-      structuredDOM: paragraphs.map(p => `<p>${p}</p>`).join('\n')
-    };
-
-    const payloadString = JSON.stringify(pageMeta, null, 2);
-    console.log(`[AdaptAI Scraper] Scraped ${paragraphs.length} paragraphs for domain: ${pageMeta.domain}`);
-    return payloadString;
-  } catch (err) {
-    console.error("[AdaptAI Scraper Error]", err);
-    return JSON.stringify({ domain: window.location.hostname, paragraphs: [], structuredDOM: document.body.innerText.slice(0, 1500) });
-  }
-}
-
-
-
-// -------------------------------------------------------------
-// SUB-TASK A3: ISOLATED SHADOW DOM FLOATING WIDGET (TTS & THEME CONTROL)
-// -------------------------------------------------------------
-let activeSimplifiedText = [];
-let currentSpeechUtterance = null;
-let currentSpeechState = 'idle'; // 'idle' | 'speaking' | 'paused'
-let extensionThemeState = 'dark';
-
-
-/**
- * Injects or updates isolated Shadow DOM floating widget
- */
-function injectFloatingToolbar() {
-  // Check if extension is globally enabled before mounting
-  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.get(['extensionEnabled', 'extensionTheme'], (res) => {
-      if (res.extensionEnabled === false) {
-        removeFloatingToolbar();
-        return;
-      }
-      if (res.extensionTheme) extensionThemeState = res.extensionTheme;
-      mountShadowWidget();
-    });
-  } else {
-    mountShadowWidget();
-  }
-}
-
-function removeFloatingToolbar() {
-  const shadowHost = document.getElementById('adaptai-widget-host');
-  if (shadowHost) shadowHost.remove();
-  const legacyBar = document.getElementById('adaptai-toolbar');
-  if (legacyBar) legacyBar.remove();
-
-  if (window.speechSynthesis) window.speechSynthesis.cancel();
-}
-
-function mountShadowWidget() {
-  let shadowHost = document.getElementById('adaptai-widget-host');
-  if (shadowHost) return;
-
-  shadowHost = document.createElement('div');
-  shadowHost.id = 'adaptai-widget-host';
-  shadowHost.style.cssText = 'position: fixed; bottom: 24px; right: 24px; z-index: 2147483647;';
-  
-  const shadowRoot = shadowHost.attachShadow({ mode: 'open' });
-
-  const styleEl = document.createElement('style');
-  styleEl.textContent = `
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    .widget-container {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      background: rgba(18, 18, 22, 0.9);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      border-radius: 9999px;
-      padding: 6px 10px;
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
-      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-    .widget-container:hover {
-      border-color: rgba(255, 255, 255, 0.25);
-      box-shadow: 0 16px 44px rgba(0, 0, 0, 0.7), 0 0 20px rgba(255, 255, 255, 0.08);
-    }
-    .widget-btn {
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      color: #ffffff;
-      font-size: 13px;
-      font-weight: 600;
-      letter-spacing: 0.3px;
-      cursor: pointer;
-      padding: 8px 14px;
-      border-radius: 9999px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-    .widget-btn:hover {
-      background: rgba(255, 255, 255, 0.18);
-      border-color: rgba(255, 255, 255, 0.35);
-      color: #ffffff;
-      transform: translateY(-2px);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-    }
-    .widget-btn:active {
-      transform: translateY(0) scale(0.96);
-    }
-    .widget-btn svg {
-      width: 16px;
-      height: 16px;
-      fill: none;
-      stroke: currentColor;
-      stroke-width: 2.2;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-    }
-  `;
-
-
-
-
-
-  const container = document.createElement('div');
-  container.className = 'widget-container';
-  container.innerHTML = `
-    <button id="tts-btn" class="widget-btn" title="Text to Speech (Read Selected Text / Page)">
-      <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
-      <span>Audio</span>
-    </button>
-    <button id="theme-btn" class="widget-btn" title="Toggle Extension Theme (Light / Dark)">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-      <span>Theme</span>
-    </button>
-    <button id="assistant-btn" class="widget-btn" title="Toggle AI Assistant Overlay (Ctrl+Shift+U)">
-      <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10H12V2z"></path><path d="M12 12L2.5 7.5"></path><path d="M12 12v10"></path></svg>
-      <span>AI</span>
-    </button>
-  `;
-
-  shadowRoot.appendChild(styleEl);
-  shadowRoot.appendChild(container);
-  document.body.appendChild(shadowHost);
-
-  // Widget event listeners
-  const ttsBtn = shadowRoot.getElementById('tts-btn');
-  const themeBtn = shadowRoot.getElementById('theme-btn');
-  const assistantBtn = shadowRoot.getElementById('assistant-btn');
-
-  if (ttsBtn) ttsBtn.addEventListener('click', handleReadAloud);
-  if (themeBtn) themeBtn.addEventListener('click', toggleExtensionTheme);
-  if (assistantBtn) assistantBtn.addEventListener('click', toggleAiAssistant);
-}
-
-
-
-
-/**
- * Text-to-Speech Engine with priority queuing: Selected Text -> AI Simplified Text -> DOM Headings
- */
-function handleReadAloud() {
-  if (!('speechSynthesis' in window)) {
-    console.warn("[AdaptAI TTS] Web Speech API is not supported in this browser.");
-    return;
-  }
-
-  // Toggle Pause/Resume/Stop if currently active
-  if (window.speechSynthesis.speaking) {
-    if (currentSpeechState === 'speaking') {
-      window.speechSynthesis.pause();
-      currentSpeechState = 'paused';
-      updateTtsBtnIcon('Resume');
-      console.log("[AdaptAI TTS] Speech paused.");
-      return;
-    } else if (currentSpeechState === 'paused') {
-      window.speechSynthesis.resume();
-      currentSpeechState = 'speaking';
-      updateTtsBtnIcon('Pause');
-      console.log("[AdaptAI TTS] Speech resumed.");
-      return;
-    }
-  }
-
-  window.speechSynthesis.cancel();
-
-  // Priority 1: User highlighted selected text on page
-  const selectedText = window.getSelection().toString().trim();
-  let textToRead = selectedText;
-
-  // Priority 2: AI simplified paragraphs
-  if (!textToRead && activeSimplifiedText.length > 0) {
-    textToRead = activeSimplifiedText.join('. ');
-  }
-
-  // Priority 3: Scraped DOM page headings & text
-  if (!textToRead) {
-    textToRead = getTargetParagraphs().map(p => p.innerText.trim()).join('. ');
-  }
-
-  if (!textToRead || textToRead.length === 0) {
-    console.warn("[AdaptAI TTS] No readable text found.");
-    return;
-  }
-
-  currentSpeechUtterance = new SpeechSynthesisUtterance(textToRead);
-  currentSpeechUtterance.rate = 1.0;
-  currentSpeechUtterance.pitch = 1.0;
-
-  currentSpeechUtterance.onstart = () => {
-    currentSpeechState = 'speaking';
-    updateTtsBtnIcon('Pause');
-    console.log("[AdaptAI TTS] Reading aloud started.");
+function mountToolbar() {
+  if (ui) return;
+  document.getElementById(HOST_ID)?.remove(); // left behind by an older copy of the extension
+  const host = document.createElement('div');
+  host.id = HOST_ID;
+  host.style.cssText = 'all: initial !important;';
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `<style>${WIDGET_CSS}</style>
+    <div class="wrap">
+      <section class="panel" id="panel" role="dialog" aria-label="Reading assistant" hidden>
+        <div class="head">Ask about this page<button class="icon" id="close-btn" aria-label="Close">${ICONS.close}</button></div>
+        <div class="log" id="log" aria-live="polite">
+          <div id="intro"><p class="intro">The page text and your question go to an AI service to get an answer.</p>
+            <div class="asks">
+              <button data-ask="Summarise this page in a few short sentences.">Summarise the page</button>
+              <button data-ask="Explain the hard words and ideas on this page simply.">Explain the hard words</button>
+              <button data-ask="What are the key points or actions on this page?">List the key points</button>
+            </div></div>
+        </div>
+        <div class="foot">
+          <p class="quote" id="quote" hidden>About <mark></mark></p>
+          <div class="row">
+            <textarea id="adaptai-assistant-input" rows="1" aria-label="Your question" placeholder="Your question"></textarea>
+            <button class="icon go" id="adaptai-assistant-send" aria-label="Send">${ICONS.send}</button>
+          </div>
+        </div>
+      </section>
+      <div class="status" id="status" role="status" hidden></div>
+      <div class="bar" role="toolbar" aria-label="AdaptAI">
+        <button class="main" id="adapt-btn" aria-pressed="false">Adapt</button>
+        <button id="listen-btn" aria-label="Listen">${ICONS.listen}<span class="label">Listen</span></button>
+        <button id="theme-btn" aria-label="Colours">${ICONS.contrast}<span class="label">Colours</span></button>
+        <button id="assistant-btn" aria-label="Ask" aria-expanded="false">${ICONS.ask}<span class="label">Ask</span></button>
+      </div>
+    </div>`;
+  (document.body || root).append(host);
+  const $ = (id) => shadow.getElementById(id);
+  ui = {
+    host, panel: $('panel'), log: $('log'), intro: $('intro'), quote: $('quote'), status: $('status'),
+    adapt: $('adapt-btn'), listen: $('listen-btn'), assistant: $('assistant-btn'),
+    input: $('adaptai-assistant-input'), send: $('adaptai-assistant-send'),
   };
+  ui.adapt.addEventListener('click', toggleAdapt);
+  ui.listen.addEventListener('click', toggleSpeech);
+  $('theme-btn').addEventListener('click', cycleTheme);
+  ui.assistant.addEventListener('click', toggleAssistant);
+  $('close-btn').addEventListener('click', toggleAssistant);
+  ui.send.addEventListener('click', () => ask(ui.input.value));
+  ui.intro.addEventListener('click', (e) => { const b = e.target.closest('[data-ask]'); if (b) ask(b.dataset.ask); });
+  // Keep typing here from triggering the page's own keyboard shortcuts.
+  for (const type of ['keydown', 'keypress', 'keyup']) shadow.addEventListener(type, (e) => e.stopPropagation());
+  shadow.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !ui.panel.hidden) toggleAssistant();
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target === ui.input) { e.preventDefault(); ask(ui.input.value); }
+  });
+  updateToolbar();
+}
 
-  currentSpeechUtterance.onend = () => {
-    currentSpeechState = 'idle';
-    updateTtsBtnIcon('Audio');
-    console.log("[AdaptAI TTS] Reading aloud completed.");
+function unmountToolbar() {
+  restorePage();
+  ui?.host.remove();
+  ui = null;
+}
+
+function updateToolbar() {
+  if (!ui) return;
+  ui.adapt.textContent = adapted ? 'Restore' : 'Adapt';
+  ui.adapt.setAttribute('aria-pressed', String(adapted));
+  const label = { idle: 'Listen', playing: 'Pause', paused: 'Resume' }[speech];
+  ui.listen.querySelector('.label').textContent = label;
+  ui.listen.setAttribute('aria-label', label);
+}
+
+function setStatus(text, hideAfter) {
+  if (!ui) return;
+  clearTimeout(statusTimer);
+  ui.status.textContent = text;
+  ui.status.hidden = !text;
+  if (hideAfter) statusTimer = setTimeout(() => setStatus(''), hideAfter);
+}
+
+function toggleAssistant() {
+  if (!ui) return;
+  // Read the selection first: focusing the input clears it.
+  const selection = window.getSelection().toString().trim();
+  const opening = ui.panel.hidden;
+  ui.panel.hidden = !opening;
+  ui.assistant.setAttribute('aria-expanded', String(opening));
+  if (!opening) { ui.assistant.focus(); return; }
+  selectedText = selection;
+  ui.quote.hidden = !selection;
+  ui.quote.querySelector('mark').textContent = selection.length > 60 ? `${selection.slice(0, 60)}…` : selection;
+  ui.input.focus();
+}
+
+async function ask(question) {
+  if (!question.trim() || asking) return;
+  asking = true;
+  const add = (cls, text) => {
+    const el = document.createElement('p');
+    el.className = cls;
+    el.textContent = text;
+    ui.log.append(el);
+    ui.log.scrollTop = ui.log.scrollHeight;
+    return el;
   };
-
-  currentSpeechUtterance.onerror = (e) => {
-    currentSpeechState = 'idle';
-    updateTtsBtnIcon('Audio');
-    console.error("[AdaptAI TTS Error]", e);
-  };
-
-  window.speechSynthesis.speak(currentSpeechUtterance);
+  ui.intro.hidden = true;
+  ui.input.value = '';
+  ui.input.focus(); // the button that was pressed may be gone now
+  add('q', question);
+  const answer = add('a wait', 'Reading the page');
+  const reply = await send({ action: 'ask', question, selectedText, pageText: getTargets().map(textOf).join('\n') });
+  answer.className = reply.ok ? 'a' : 'a err';
+  answer.textContent = reply.ok ? reply.text : reply.error;
+  asking = false;
+  if (ui) ui.log.scrollTop = ui.log.scrollHeight;
 }
 
-function updateTtsBtnIcon(iconText) {
-  const shadowHost = document.getElementById('adaptai-widget-host');
-  if (!shadowHost || !shadowHost.shadowRoot) return;
-  const ttsBtn = shadowHost.shadowRoot.getElementById('tts-btn');
-  const label = ttsBtn && ttsBtn.querySelector('span');
-  if (label) label.textContent = iconText;
-}
-
-/**
- * Toggles Extension Light / Dark Mode across external web pages using clean Filter Engine
- */
-function toggleExtensionTheme() {
-  const root = document.documentElement;
-
-  try {
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && chrome.runtime && chrome.runtime.id) {
-      chrome.storage.local.get(['extensionTheme'], (res) => {
-        if (chrome.runtime.lastError) {
-          fallbackToggleTheme(root);
-          return;
-        }
-        const currentTheme = res ? (res.extensionTheme || 'light') : 'light';
-
-        if (currentTheme === 'light') {
-          // Toggle to High-Contrast Dark Mode
-          extensionThemeState = 'dark';
-          root.setAttribute('data-adaptai-transformed', 'true');
-          root.setAttribute('data-adaptai-theme', 'dark');
-          console.log("[AdaptAI Theme] Toggled to High-Contrast Dark Theme across website.");
-        } else {
-          // Toggle to High-Contrast Light Mode
-          extensionThemeState = 'light';
-          root.setAttribute('data-adaptai-transformed', 'true');
-          root.setAttribute('data-adaptai-theme', 'light');
-          console.log("[AdaptAI Theme] Toggled to High-Contrast Light Theme across website.");
-        }
-
-        try {
-          chrome.storage.local.set({ extensionTheme: extensionThemeState });
-        } catch (e) {}
-
-        removeFloatingToolbar();
-        mountShadowWidget();
-      });
-    } else {
-      fallbackToggleTheme(root);
-    }
-  } catch (err) {
-    console.warn("[AdaptAI Theme] Extension context invalidated, using fallback DOM theme toggle.");
-    fallbackToggleTheme(root);
-  }
-}
-
-function fallbackToggleTheme(root) {
-  root.setAttribute('data-adaptai-transformed', 'true');
-  const current = root.getAttribute('data-adaptai-theme');
-  if (current === 'dark') {
-    root.setAttribute('data-adaptai-theme', 'light');
-    extensionThemeState = 'light';
-  } else {
-    root.setAttribute('data-adaptai-theme', 'dark');
-    extensionThemeState = 'dark';
-  }
-}
-
-
-
-
-
-
-
-
-
-
-// -------------------------------------------------------------
-// SUB-TASK A4: COMPLETE DOM TRANSFORMATION & INTENT ENGINE
-// -------------------------------------------------------------
-
-/**
- * Injects or removes Dyslexic font face into document head
- */
-function ensureDyslexicFont(enable) {
-  let styleEl = document.getElementById('adaptai-dyslexic-style');
-  if (enable) {
-    if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.id = 'adaptai-dyslexic-style';
-      styleEl.textContent = `
-        @font-face {
-          font-family: 'OpenDyslexic';
-          src: url('https://cdn.jsdelivr.net/npm/opendyslexic@1.0.3/opendyslexic-regular.webfont.woff') format('woff');
-        }
-      `;
-      document.head.appendChild(styleEl);
-    }
-    document.documentElement.style.setProperty('--adapt-font-family', "'OpenDyslexic', sans-serif");
-  } else {
-    document.documentElement.style.removeProperty('--adapt-font-family');
-  }
-}
-
-/**
- * Applies CSS variables to document root and synchronizes theme attribute
- */
-function applyCssTransformations(cssUpdates) {
-  if (!cssUpdates) return;
-  cssUpdates = self.AdaptCore.sanitizeCssUpdates(cssUpdates);
-  const root = document.documentElement;
-  root.setAttribute('data-adaptai-transformed', 'true');
-
-  Object.entries(cssUpdates).forEach(([varName, val]) => {
-    root.style.setProperty(varName, val);
-  });
-
-  // Synchronize data-adaptai-theme attribute based on background color or current state
-  const bg = cssUpdates['--adapt-bg-color'];
-  if (bg) {
-    const isLight = ['#ffffff', '#fff', '#f4f4f5'].includes(bg.toLowerCase());
-    const theme = isLight ? 'light' : 'dark';
-    root.setAttribute('data-adaptai-theme', theme);
-    extensionThemeState = theme;
-  } else if (!root.hasAttribute('data-adaptai-theme')) {
-    root.setAttribute('data-adaptai-theme', extensionThemeState || 'dark');
-  }
-}
-
-
-/**
- * Toggles motor accessibility target expansion
- */
-function applyMotorAssist(enable) {
-  if (enable) {
-    document.body.classList.add('adapt-motor-assist');
-  } else {
-    document.body.classList.remove('adapt-motor-assist');
-  }
-}
-
-// Store original paragraph text before AI simplification for full DOM restore capability
-let originalParagraphs = []; // [{ el, html }]
-let isPageAdaptedState = false;
-
-/**
- * Restores the webpage back to its original un-adapted DOM state
- */
-function restoreOriginalPageDOM() {
-  const root = document.documentElement;
-
-  // 1. Remove CSS variables and attribute overrides
-  root.removeAttribute('data-adaptai-transformed');
-  root.removeAttribute('data-adaptai-theme');
-  root.style.removeProperty('--adapt-bg-color');
-  root.style.removeProperty('--adapt-text-color');
-  root.style.removeProperty('--adapt-font-scale');
-  root.style.removeProperty('--adapt-font-family');
-  root.style.removeProperty('--adapt-line-height');
-
-  // 2. Remove Dyslexic font
-  ensureDyslexicFont(false);
-
-  // 3. Remove motor assistance
-  applyMotorAssist(false);
-
-  // 4. Restore original paragraphs (saved element + original HTML, so links and formatting come back)
-  originalParagraphs.forEach(({ el, html }) => { el.innerHTML = html; });
-  originalParagraphs = [];
-  activeSimplifiedText = [];
-
-  isPageAdaptedState = false;
-  console.log("[AdaptAI] Restored page back to original DOM state.");
-}
-
-/**
- * Swaps original paragraph innerText with restructured AI texts
- */
-function applyTextSimplification(simplifiedTextArray) {
-  if (!Array.isArray(simplifiedTextArray) || simplifiedTextArray.length === 0) return;
-  
-  const paragraphs = getTargetParagraphs();
-
-  // Store active simplified text for Web Speech TTS engine
-  activeSimplifiedText = simplifiedTextArray;
-
-  paragraphs.forEach((p, idx) => {
-    // Skip paragraphs with links or markup: replacing their text would delete the links.
-    if (p.children.length === 0 && simplifiedTextArray[idx] && typeof simplifiedTextArray[idx] === 'string' && simplifiedTextArray[idx].trim().length > 0) {
-      originalParagraphs.push({ el: p, html: p.innerHTML });
-      p.textContent = simplifiedTextArray[idx];
-      p.style.transition = 'all 0.3s ease';
-    }
-  });
-}
-
-/**
- * Master transformation pipeline entrypoint with Toggle ON / Restore ORIGINAL support
- */
-function runFullTransformation(payload) {
-  // If page is already adapted, toggle back to original DOM state!
-  if (isPageAdaptedState) {
-    restoreOriginalPageDOM();
-    return;
-  }
-
-  console.log("[AdaptAI] Applying full persona transformation payload.");
-
-  // 1. Apply CSS variable overrides
-  if (payload.cssUpdates) {
-    applyCssTransformations(payload.cssUpdates);
-  }
-
-  // 2. Enable Dyslexic font if requested
-  if (payload.dyslexicFont) {
-    ensureDyslexicFont(true);
-  }
-
-  // 3. Enable motor assistance if requested
-  if (payload.motorAssist) {
-    applyMotorAssist(true);
-  }
-
-  // 4. Swap paragraph inner text
-  if (payload.simplifiedText) {
-    applyTextSimplification(payload.simplifiedText);
-  }
-
-  isPageAdaptedState = true;
-}
-
-
-// -------------------------------------------------------------
-// FLOATING AI ASSISTANT OVERLAY PANEL (CHROME & SAFARI ADAPTER)
-// -------------------------------------------------------------
-function injectAiAssistantPanel() {
-  if (document.getElementById('adaptai-assistant-overlay')) return;
-
-  const panel = document.createElement('div');
-  panel.id = 'adaptai-assistant-overlay';
-  panel.className = 'adaptai-assistant-container';
-  panel.style.display = 'none';
-
-  panel.innerHTML = `
-    <div class="assistant-header">
-      <div class="assistant-title">
-        <span class="brand-dot"></span> AdaptAI Floating Assistant
-      </div>
-      <button class="assistant-close-btn" id="adaptai-assistant-close" title="Close (Esc)">✕</button>
-    </div>
-
-    <div class="assistant-body" id="adaptai-assistant-body">
-      <div class="assistant-welcome">
-        <p class="welcome-heading">Hello! How can I assist you on this page?</p>
-        <p class="welcome-sub">Context & Persona aware assistant for accessibility and reading ease.</p>
-      </div>
-
-      <div class="suggested-chips" id="adaptai-suggested-chips">
-        <button class="chip-btn" data-query="Summarize this page content briefly.">Summarize Page</button>
-        <button class="chip-btn" data-query="Explain complex concepts on this page simply.">Explain This</button>
-        <button class="chip-btn" data-query="Highlight key action items or decisions.">Key Takeaways</button>
-      </div>
-
-      <div id="adaptai-chat-history" class="chat-history"></div>
-    </div>
-
-    <div class="assistant-footer">
-      <div id="adaptai-context-indicator" class="context-indicator" style="display:none;">
-        <span class="context-icon">/</span> Selected Text Context Attached
-      </div>
-      <div class="input-row">
-        <textarea id="adaptai-assistant-input" rows="1" placeholder="Ask anything about this page..."></textarea>
-        <button id="adaptai-assistant-send" class="send-btn">→</button>
-      </div>
-    </div>
-  `;
-
-
-  document.body.appendChild(panel);
-
-  // Close event listener
-  const closeBtn = document.getElementById('adaptai-assistant-close');
-  if (closeBtn) closeBtn.addEventListener('click', toggleAiAssistant);
-
-  // Suggested chip listeners
-  const chips = document.querySelectorAll('#adaptai-suggested-chips .chip-btn');
-  if (chips) {
-    chips.forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const promptText = e.target.getAttribute('data-query');
-        submitAssistantQuery(promptText);
-      });
-    });
-  }
-
-  // Input keyboard navigation
-  const inputEl = document.getElementById('adaptai-assistant-input');
-  if (inputEl) {
-    inputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        submitAssistantQuery(inputEl.value);
-      }
-    });
-  }
-
-  const sendBtn = document.getElementById('adaptai-assistant-send');
-  if (sendBtn) {
-    sendBtn.addEventListener('click', () => {
-      const inputVal = inputEl ? inputEl.value : '';
-      submitAssistantQuery(inputVal);
-    });
-  }
-}
-
-
-/**
- * Toggles Assistant Overlay Display & Automatically Focuses Input
- */
-function toggleAiAssistant() {
-  injectAiAssistantPanel();
-  const panel = document.getElementById('adaptai-assistant-overlay');
-  if (!panel) return;
-
-  const isHidden = panel.style.display === 'none' || window.getComputedStyle(panel).display === 'none';
-  if (isHidden) {
-    panel.style.setProperty('display', 'flex', 'important');
-    panel.classList.add('active');
-
-    // Check for user-selected text on page
-    const selectedText = window.getSelection().toString().trim();
-    const contextIndicator = document.getElementById('adaptai-context-indicator');
-    if (selectedText.length > 0) {
-      if (contextIndicator) {
-        contextIndicator.style.display = 'block';
-        contextIndicator.innerText = `📌 Context: "${selectedText.slice(0, 40)}${selectedText.length > 40 ? '...' : ''}"`;
-      }
-      window.__adaptAiSelectedText = selectedText;
-    } else {
-      if (contextIndicator) contextIndicator.style.display = 'none';
-      window.__adaptAiSelectedText = null;
-    }
-
-    // Auto-focus input
-    setTimeout(() => {
-      const inputEl = document.getElementById('adaptai-assistant-input');
-      if (inputEl) inputEl.focus();
-    }, 100);
-  } else {
-    panel.style.setProperty('display', 'none', 'important');
-    panel.classList.remove('active');
-  }
-}
-
-
-/**
- * Dispatches Assistant Prompt to Background Service Worker
- */
-function submitAssistantQuery(userQuery) {
-  if (!userQuery || userQuery.trim().length === 0) return;
-  
-  const historyEl = document.getElementById('adaptai-chat-history');
-  const inputEl = document.getElementById('adaptai-assistant-input');
-  
-  // Render User Message
-  const userMsgEl = document.createElement('div');
-  userMsgEl.className = 'chat-msg user-msg';
-  userMsgEl.innerText = userQuery;
-  historyEl.appendChild(userMsgEl);
-
-  inputEl.value = '';
-
-  // Render Thinking State
-  const thinkingEl = document.createElement('div');
-  thinkingEl.className = 'chat-msg ai-msg thinking';
-  thinkingEl.innerText = 'AI is analyzing page context... ● ● ●';
-  historyEl.appendChild(thinkingEl);
-
-  historyEl.scrollTop = historyEl.scrollHeight;
-
-  // Ask the background worker for a plain-text answer (no page restyle).
-  const pageText = getTargetParagraphs().map(p => p.innerText.trim()).join('\n');
-  chrome.runtime.sendMessage({
-    action: "assistant_query",
-    question: userQuery,
-    selectedText: window.__adaptAiSelectedText || '',
-    pageText
-  }, (response) => {
-    thinkingEl.className = 'chat-msg ai-msg';
-    if (chrome.runtime.lastError || !response) {
-      thinkingEl.innerText = 'Sorry, I could not reach the assistant. Please try again.';
-    } else if (response.status === 'rate_limited') {
-      thinkingEl.innerText = 'Please wait a moment before asking again.';
-    } else if (response.status === 'success') {
-      thinkingEl.innerText = response.text;
-    } else {
-      thinkingEl.innerText = 'Sorry, I could not answer that. Check your API keys and try again.';
-    }
-    historyEl.scrollTop = historyEl.scrollHeight;
-  });
-}
-
-// Global Keyboard Shortcut Listener for Chrome & Safari (Ctrl+Shift+U / Ctrl+Shift+Y / Esc)
-document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'U' || e.key === 'u' || e.key === 'Y' || e.key === 'y')) {
-    e.preventDefault();
-    toggleAiAssistant();
-  }
-  if (e.key === 'Escape') {
-    const panel = document.getElementById('adaptai-assistant-overlay');
-    if (panel && panel.style.display !== 'none') {
-      toggleAiAssistant();
-    }
-  }
+// ---------------------------------------------------------------
+// Start, and messages from the popup and shortcuts
+// ---------------------------------------------------------------
+chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+  if (request.action === 'toggle_adapt') { mountToolbar(); toggleAdapt(); sendResponse({ ok: true }); }
+  if (request.action === 'toggle_assistant') { mountToolbar(); toggleAssistant(); sendResponse({ ok: true }); }
+  if (request.action === 'get_state') sendResponse({ adapted });
 });
 
-
-// -------------------------------------------------------------
-// MESSAGE LISTENER & RUNTIME HANDLERS
-// -------------------------------------------------------------
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.action === "scrape_page") {
-    const pageText = scrapePageDOM();
-    chrome.runtime.sendMessage({ 
-      action: "process_with_ai", 
-      pageText: pageText 
-    });
-  }
-
-  if (request.action === "apply_transformations") {
-    const payload = request.data || mockGeminiResponse;
-    runFullTransformation(payload);
-  }
-
-  if (request.action === "toggle_assistant") {
-    toggleAiAssistant();
-  }
-
-  if (request.action === "extension_state_changed") {
-    if (request.enabled) {
-      injectFloatingToolbar();
-    } else {
-      removeFloatingToolbar();
-    }
-  }
-
-  if (request.action === "extension_theme_changed") {
-    extensionThemeState = request.theme || 'dark';
-    removeFloatingToolbar();
-    mountShadowWidget();
-  }
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (changes.extensionEnabled) { if (changes.extensionEnabled.newValue === false) unmountToolbar(); else mountToolbar(); }
+  if (changes.userProfile && adapted) { restorePage(); adaptPage(); } // show new settings at once
 });
 
-
-// Auto-inject UI toolbar on load
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', injectFloatingToolbar);
-} else {
-  injectFloatingToolbar();
-}
-
-
-
-// -------------------------------------------------------------
-// TRACK A AUTOMATED SUITE (Run window.__runTrackATests() in console)
-// -------------------------------------------------------------
-window.__runTrackATests = function() {
-  console.group("🧪 [AdaptAI Track A Validation Suite]");
-  let passed = 0;
-  let total = 0;
-
-  function assert(condition, testName) {
-    total++;
-    if (condition) {
-      console.log(`✅ PASS: ${testName}`);
-      passed++;
-    } else {
-      console.error(`❌ FAIL: ${testName}`);
-    }
-  }
-
-  // 1. Scraper Test
-  const scraped = scrapePageDOM();
-  assert(typeof scraped === 'string' && scraped.length > 0, "Scraper extracts non-empty string payload");
-  assert(scraped.length <= 2005, "Scraper payload does not exceed character cap ceiling");
-
-  // 2. Shadow DOM Toolbar Injection Test
-  const shadowHost = document.getElementById('adaptai-widget-host');
-  assert(shadowHost !== null, "Floating Shadow DOM widget host #adaptai-widget-host is injected");
-  const shadowRoot = shadowHost ? shadowHost.shadowRoot : null;
-  assert(shadowRoot !== null, "Shadow Root is attached to widget host");
-  assert(shadowRoot && shadowRoot.children.length > 0, "Read Aloud TTS button rendered inside Shadow DOM");
-
-
-
-  // 3. CSS Variable Override Test
-  applyCssTransformations({ "--adapt-bg-color": "#000000", "--adapt-font-scale": "1.4" });
-  assert(document.documentElement.style.getPropertyValue("--adapt-bg-color") === "#000000", "CSS variable --adapt-bg-color injected correctly");
-  assert(document.documentElement.style.getPropertyValue("--adapt-font-scale") === "1.4", "CSS variable --adapt-font-scale injected correctly");
-
-  // 4. Dyslexic Font Injection Test
-  ensureDyslexicFont(true);
-  assert(document.getElementById('adaptai-dyslexic-style') !== null, "Dyslexic font style element injected into document head");
-  assert(document.documentElement.style.getPropertyValue('--adapt-font-family') === "'OpenDyslexic', sans-serif", "Dyslexic font family variable set");
-
-  // 5. Motor Assist Toggle Test
-  applyMotorAssist(true);
-  const hasMotorClass = document.body.classList.contains ? document.body.classList.contains('adapt-motor-assist') : document.body.classList.classes.has('adapt-motor-assist');
-  assert(hasMotorClass, "Motor assist class added to body tag");
-
-  // 6. Text Simplification Test
-  applyTextSimplification(["Test simplified paragraph text."]);
-  const firstP = document.querySelector('p');
-  assert(firstP && firstP.innerText === "Test simplified paragraph text.", "First paragraph text swapped with simplified string");
-
-  console.log(`\n📊 Test Results: ${passed}/${total} assertions passed.`);
-  console.groupEnd();
-  return passed === total;
-};
-
-
-
-
+chrome.storage.local.get('extensionEnabled').then(({ extensionEnabled }) => {
+  if (extensionEnabled !== false) mountToolbar();
+});

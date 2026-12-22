@@ -134,14 +134,19 @@
       color: var(--text-bright);
     }
 
+    .meter { height: 6px; border-radius: 999px; background: var(--card-border); margin-top: 10px; overflow: hidden; }
+    .meter > span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 0.6s var(--spring); }
+    .profile-card { background-image: radial-gradient(120% 80% at 0% 0%, rgba(45,212,191,0.07), transparent 60%); }
+    .brand-mark { background: var(--accent) !important; }
+
     .action-row {
       display: flex;
       gap: 12px;
     }
 
     .btn-primary {
-      background: var(--text-bright);
-      color: var(--bg);
+      background: var(--accent);
+      color: #04201c;
       border: none;
       padding: 12px 20px;
       border-radius: 6px;
@@ -184,9 +189,8 @@
         <span>ADAPTAI</span>
       </div>
       <div class="nav-links">
-        <a href="http://localhost:8080/index.html" class="nav-link">Overview</a>
-        <a href="http://localhost:8080/demo/index.html" class="nav-link">Workbench</a>
-        <a href="http://localhost:8080/extension/onboarding/onboarding.html" class="nav-link">Assessment</a>
+        <a href="https://github.com/ArrinPaul/AdaptAI" class="nav-link" target="_blank" rel="noopener">Project</a>
+        <a href="../onboarding/onboarding.html" class="nav-link">Assessment</a>
       </div>
     </div>
 
@@ -201,14 +205,17 @@
         <div class="score-box">
           <div class="label">Visual</div>
           <div class="value" id="score-visual">85 / 100</div>
+          <div class="meter" aria-hidden="true"><span id="meter-visual"></span></div>
         </div>
         <div class="score-box">
           <div class="label">Cognitive</div>
           <div class="value" id="score-cognitive">90 / 100</div>
+          <div class="meter" aria-hidden="true"><span id="meter-cognitive"></span></div>
         </div>
         <div class="score-box">
           <div class="label">Motor</div>
           <div class="value" id="score-motor">95 / 100</div>
+          <div class="meter" aria-hidden="true"><span id="meter-motor"></span></div>
         </div>
       </div>
 
@@ -225,51 +232,13 @@
       </div>
 
       <div class="action-row">
-        <a href="http://localhost:8080/extension/onboarding/onboarding.html" class="btn-primary">Recalibrate Profile</a>
-        <a href="http://localhost:8080/demo/index.html" class="btn-secondary">Open Workbench</a>
+        <a href="../onboarding/onboarding.html" class="btn-primary">Recalibrate profile</a>
       </div>
     </div>
   </div>
 
 
-  <script>
-    document.addEventListener('DOMContentLoaded', () => {
-      let profile = null;
-      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.get(['userProfile'], (res) => {
-          if (res.userProfile) renderProfile(res.userProfile);
-        });
-      } else {
-        const stored = localStorage.getItem('userProfile');
-        if (stored) renderProfile(JSON.parse(stored));
-      }
-
-      function renderProfile(p) {
-        if (p.personaName) document.getElementById('persona-name').innerText = p.personaName;
-        if (p.summary) document.getElementById('persona-summary').innerText = p.summary;
-        if (p.diagnosticScores) {
-          if (p.diagnosticScores.visualScore) document.getElementById('score-visual').innerText = p.diagnosticScores.visualScore;
-          if (p.diagnosticScores.cognitiveScore) document.getElementById('score-cognitive').innerText = p.diagnosticScores.cognitiveScore;
-          if (p.diagnosticScores.motorScore) document.getElementById('score-motor').innerText = p.diagnosticScores.motorScore;
-        }
-
-        if (Array.isArray(p.personalizationRecommendations) && p.personalizationRecommendations.length > 0) {
-          const listEl = document.getElementById('recommendations-list');
-          if (listEl) {
-            listEl.replaceChildren(...p.personalizationRecommendations.map(rec => {
-              const li = document.createElement('li');
-              li.style.cssText = 'font-size: 13px; color: var(--text-muted); line-height: 1.5; background: rgba(255,255,255,0.03); padding: 10px 14px; border-radius: 6px; border: 1px solid var(--card-border);';
-              const strong = document.createElement('strong');
-              strong.textContent = String(rec.type).toUpperCase();
-              li.append('\u2022 ', strong, ': ' + String(rec.instruction));
-              return li;
-            }));
-          }
-        }
-      }
-
-    });
-  </script>
+  <script src="profile-page.js"></script>
 </body>
 </html>
 

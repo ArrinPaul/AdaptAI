@@ -28,11 +28,15 @@ function preview() {
   $('line-height-out').textContent = p.visual.lineHeight ? `${p.visual.lineHeight}` : 'as on the page';
   $('speech-rate-out').textContent = `${p.audio.speechRate}×`;
   showSample($('sample'), p);
+  const page = Number(document.documentElement.style.getPropertyValue('--size')) || 1;
+  $('sample').style.setProperty('--s', p.visual.fontScale / page); // real size, whatever size the page is
 }
 
 $('settings-form').addEventListener('input', preview);
 $('settings-form').addEventListener('change', async () => {
   await chrome.storage.local.set({ userProfile: read(), autoAdapt: $('auto-adapt').checked });
+  applyToPage(read()); // after a slider is let go, so it does not move while being dragged
+  preview();
   $('save-msg').textContent = 'Saved';
 });
 $('settings-form').addEventListener('submit', (e) => e.preventDefault());
@@ -75,6 +79,7 @@ function showSkipped(sites) {
 
 chrome.storage.local.get(['userProfile', 'autoAdapt', 'skipSites', 'backendUrl']).then((stored) => {
   fill(stored.userProfile);
+  applyToPage(stored.userProfile);
   $('auto-adapt').checked = stored.autoAdapt !== false;
   $('backend-url').value = stored.backendUrl || '';
   showSkipped(stored.skipSites || []);

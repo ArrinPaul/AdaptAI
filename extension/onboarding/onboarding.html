@@ -22,7 +22,11 @@
     .option:has(:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
     .option:has(:checked) b { background: var(--mark); color: var(--on-mark); box-shadow: 0 0 0 3px var(--mark); border-radius: 1px; }
     .option span { display: block; margin-top: 4px; }
-    .big { font-size: 24px; line-height: 1.5; }
+    /* Samples show their real size, whatever size the page is now. */
+    .s1 { font-size: calc(16px / var(--size, 1)); }
+    .s2 { font-size: calc(20.8px / var(--size, 1)); }
+    .s3 { font-size: calc(25.6px / var(--size, 1)); }
+    legend { margin-bottom: 12px; padding: 0; font-weight: 700; font-size: 20px; }
     .contrast-text { padding: 8px 12px; border-radius: 4px; background: #09090b; color: #f4f4f5; }
     .dyslexic-text { font-family: 'OpenDyslexic', sans-serif; }
     .area { position: relative; height: 240px; margin-top: 24px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); }
@@ -42,13 +46,18 @@
 
     <form id="profile-form">
       <div class="step" id="step-1">
-        <h1 tabindex="-1">Which is easiest to read?</h1>
-        <p class="hint">Four quick choices. You can change everything later.</p>
-        <fieldset aria-label="Text size and contrast">
-          <label class="option"><input type="radio" name="visual" value="standard" checked><div><b>Normal text</b><span>The library opens at nine and closes at six.</span></div></label>
-          <label class="option"><input type="radio" name="visual" value="scaled_text"><div><b>Larger text</b><span class="big">The library opens at nine and closes at six.</span></div></label>
-          <label class="option"><input type="radio" name="visual" value="high_contrast"><div><b>High contrast</b><span class="contrast-text">The library opens at nine and closes at six.</span></div></label>
-          <label class="option"><input type="radio" name="visual" value="both"><div><b>Larger text and high contrast</b><span class="big contrast-text">The library opens at nine and closes at six.</span></div></label>
+        <h1 tabindex="-1">Make websites easier to read</h1>
+        <p class="hint">Setup takes about a minute, and this page changes as you choose. Your answers stay on this computer.</p>
+        <fieldset>
+          <legend>Which size is comfortable?</legend>
+          <label class="option"><input type="radio" name="size" value="1" checked><div><b>Normal</b><span class="s1">The library opens at nine.</span></div></label>
+          <label class="option"><input type="radio" name="size" value="1.3"><div><b>Large</b><span class="s2">The library opens at nine.</span></div></label>
+          <label class="option"><input type="radio" name="size" value="1.6"><div><b>Extra large</b><span class="s3">The library opens at nine.</span></div></label>
+        </fieldset>
+        <fieldset>
+          <legend>Which colours are clearer?</legend>
+          <label class="option"><input type="radio" name="contrast" value="page" checked><div><b>The website's own colours</b></div></label>
+          <label class="option"><input type="radio" name="contrast" value="high"><div><b>High contrast</b><span class="contrast-text">Light text on a near-black page</span></div></label>
         </fieldset>
         <div class="actions"><button type="button" class="btn btn-main" data-go="2">Next</button></div>
       </div>
@@ -89,6 +98,10 @@
     <div class="step" id="step-5" hidden>
       <h1 tabindex="-1">AdaptAI is ready</h1>
       <p class="hint" id="ready-hint"></p>
+      <div class="actions">
+        <a class="btn btn-main" href="https://en.wikipedia.org/wiki/Reading" target="_blank">Try it on an article</a>
+        <a class="btn" href="../profile/profile.html">Fine-tune settings</a>
+      </div>
       <div id="account-block" hidden>
         <h2>Create your account</h2>
         <p class="hint">Plain language needs one. You can also do this later from the AdaptAI menu.</p>
@@ -98,10 +111,6 @@
       <div id="shortcuts"></div>
       <h2>Keep it in reach</h2>
       <p class="hint">Click the puzzle piece at the top right of the browser, then the pin next to AdaptAI.</p>
-      <div class="actions">
-        <a class="btn btn-main" href="https://en.wikipedia.org/wiki/Reading" target="_blank">Try it on an article</a>
-        <a class="btn" href="../profile/profile.html">Fine-tune settings</a>
-      </div>
     </div>
   </main>
   <script src="../lib/core.js"></script>

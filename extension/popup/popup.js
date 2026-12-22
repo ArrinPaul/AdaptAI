@@ -5,6 +5,7 @@ async function render() {
   const { extensionEnabled, userProfile, autoAdapt, skipSites = [] } = await chrome.storage.local.get(['extensionEnabled', 'userProfile', 'autoAdapt', 'skipSites']);
   const on = extensionEnabled !== false;
   $('master-toggle').checked = on;
+  applyToPage(userProfile);
   $('status-text').textContent = on ? 'On' : 'Off';
   $('finish-setup').hidden = Boolean(userProfile);
   $('trigger-adapt').classList.toggle('btn-main', Boolean(userProfile)); // one main action at a time

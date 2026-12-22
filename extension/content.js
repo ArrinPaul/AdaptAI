@@ -252,9 +252,9 @@ const WIDGET_CSS = `
 @media (prefers-color-scheme: dark) { :host { --surface: #1c1f26; --raised: #272b34; --ink: #eef0f4; --ink-2: #b4bac6; --line: rgba(238,240,244,.14); --edge: #7b8495; --accent: #a9bdf7; --on-accent: #14161b; } }
 * { box-sizing: border-box; margin: 0; font: inherit; letter-spacing: normal; }
 [hidden] { display: none !important; }
-.wrap { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw - 32px); font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); text-align: left; }
+.wrap { zoom: var(--size, 1); position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw / var(--size, 1) - 32px); font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); text-align: left; }
 .bar, .panel, .status { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(10,14,24,.16); }
-.bar { display: flex; gap: 4px; padding: 4px; border-radius: 12px; }
+.bar { flex-wrap: wrap; justify-content: flex-end; display: flex; gap: 4px; padding: 4px; border-radius: 12px; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; transition: background-color .12s ease-out; }
 button:hover { background: var(--raised); }
 button:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
@@ -263,7 +263,11 @@ button:disabled { opacity: .5; cursor: default; }
 svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .main { font-weight: 700; }
 .status { padding: 8px 12px; border-radius: 8px; font-size: 14px; max-width: 320px; }
-.panel { display: flex; flex-direction: column; width: 360px; max-width: 100%; height: min(520px, calc(100vh - 96px)); border-radius: 12px; overflow: hidden; }
+.tip { display: grid; gap: 12px; justify-items: start; padding: 16px; border-radius: 12px; width: 320px; max-width: 100%; background: var(--mark); color: #172033; box-shadow: 0 4px 16px rgba(10,14,24,.24); }
+.tip button { background: #172033; color: #fff; }
+.tip button:hover { background: #172033; }
+.tip button:focus-visible { outline-color: #172033; outline-offset: 2px; }
+.panel { display: flex; flex-direction: column; width: 360px; max-width: 100%; height: min(520px, calc(100vh / var(--size, 1) - 96px)); border-radius: 12px; overflow: hidden; }
 .head { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--line); font-weight: 700; }
 .icon { width: 40px; padding: 0; }
 .log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
@@ -317,6 +321,7 @@ function mountToolbar() {
           </div>
         </div>
       </section>
+      <section class="tip" id="tip" aria-label="How to use AdaptAI" hidden><p id="tip-text"></p><button id="tip-close">Got it</button></section>
       <div class="status" id="status" role="status" hidden></div>
       <div class="bar" role="toolbar" aria-label="AdaptAI">
         <button class="main" id="adapt-btn" aria-pressed="false">Adapt</button>
@@ -330,12 +335,14 @@ function mountToolbar() {
   const $ = (id) => shadow.getElementById(id);
   ui = {
     host, panel: $('panel'), log: $('log'), intro: $('intro'), quote: $('quote'), status: $('status'),
-    adapt: $('adapt-btn'), plain: $('plain-btn'), listen: $('listen-btn'), assistant: $('assistant-btn'),
+    adapt: $('adapt-btn'), plain: $('plain-btn'), tip: $('tip'), tipText: $('tip-text'), listen: $('listen-btn'), assistant: $('assistant-btn'),
     input: $('adaptai-assistant-input'), send: $('adaptai-assistant-send'),
   };
   ui.adapt.addEventListener('click', toggleAdapt);
   ui.plain.addEventListener('click', rewritePage);
+  $('tip-close').addEventListener('click', () => { chrome.storage.local.remove('showTip'); ui.tip.hidden = true; ui.adapt.focus(); });
   ui.listen.addEventListener('click', toggleSpeech);
+  showTip();
   $('theme-btn').addEventListener('click', cycleTheme);
   ui.assistant.addEventListener('click', toggleAssistant);
   $('close-btn').addEventListener('click', toggleAssistant);
@@ -350,6 +357,15 @@ function mountToolbar() {
   updateToolbar();
 }
 
+async function showTip() {
+  const { showTip: show } = await chrome.storage.local.get('showTip');
+  if (!show || !ui) return;
+  ui.tipText.textContent = adapted
+    ? 'This page now uses your settings. Restore shows the original, and Ask answers questions about the page.'
+    : 'Press Adapt to use your settings on this page. Press it again to go back.';
+  ui.tip.hidden = false;
+}
+
 function unmountToolbar() {
   restorePage();
   watcher.disconnect();
@@ -359,6 +375,7 @@ function unmountToolbar() {
 
 function updateToolbar() {
   if (!ui) return;
+  ui.host.style.setProperty('--size', Math.min(profile.visual.fontScale, 1.4)); // the toolbar must be readable too
   ui.adapt.textContent = adapted ? 'Restore' : 'Adapt';
   ui.adapt.setAttribute('aria-pressed', String(adapted));
   ui.plain.hidden = !(adapted && profile.cognitive.simplifyText && !originals.length);
@@ -423,6 +440,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
 
 // Settings changed in the popup or the settings page: show them here at once.
 chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area === 'local' && changes.showTip && !changes.showTip.newValue && ui) ui.tip.hidden = true; // closed in another tab
   if (area !== 'local' || !SETTINGS.some((k) => changes[k])) return;
   if (changes.extensionEnabled) { if (changes.extensionEnabled.newValue === false) unmountToolbar(); else start(); return; }
   if (changes.autoAdapt || changes.skipSites) dismissed = false;

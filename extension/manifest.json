@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AdaptAI",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "minimum_chrome_version": "120",
   "description": "Makes web pages easier to read: larger text, high contrast, OpenDyslexic, bigger buttons and plain-language rewriting.",
   "permissions": [

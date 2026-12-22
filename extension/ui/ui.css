@@ -77,3 +77,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .shortcut span { color: var(--ink-2); }
 kbd { padding: 2px 8px; border: 1px solid var(--edge); border-radius: 4px; background: var(--surface); color: var(--ink); font: inherit; font-size: 15px; white-space: nowrap; }
 .link { padding: 4px 0; border: 0; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* AdaptAI's own pages follow the reader's settings too. Set by applyToPage in shared.js. */
+body { zoom: var(--size, 1); }
+html.contrast { color-scheme: dark; --page: #09090b; --surface: #09090b; --raised: #27272a; --ink: #f4f4f5; --ink-2: #f4f4f5; --line: #a1a1aa; --edge: #f4f4f5; --accent: #93c5fd; --on-accent: #09090b; --bad: #fca5a5; }
+html.dyslexic body { font-family: 'OpenDyslexic', sans-serif; }
+html.spacing body { line-height: 1.8; }

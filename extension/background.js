@@ -66,10 +66,7 @@ function triggerPageAdaptation(tab) {
   });
 }
 
-// 2. Listen for clicks on the Extension Action Icon
-chrome.action.onClicked.addListener((tab) => {
-  triggerPageAdaptation(tab);
-});
+// The toolbar icon opens the popup (default_popup), so adaptation runs from the shortcut or popup.
 
 // Helper: Toggles Floating AI Assistant overlay on target tab
 function triggerAssistantActivation(tab) {
@@ -135,7 +132,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === "generate_personalization_recommendations") {
-    console.log("[AdaptAI Service Worker] Generating AI Personalization Recommendations for profile:", request.profile);
+    console.log("[AdaptAI Service Worker] Generating AI Personalization Recommendations.");
     generateAndStorePersonalization(request.profile).then(recommendations => {
       sendResponse({ status: "success", recommendations });
     }).catch(err => {
@@ -145,7 +142,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true; // Keep async channel open
   }
 
-  return true; // Keep message channel open for async responses
+  return false;
 });
 
 /**
@@ -186,10 +183,11 @@ You MUST return a JSON object strictly matching this schema:
 
   if (geminiKey && geminiKey !== "YOUR_GEMINI_API_KEY") {
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
       const res = await fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey },
+        signal: AbortSignal.timeout(API_TIMEOUT_MS),
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: systemInstruction }] }],
           generationConfig: { responseMimeType: "application/json" }
@@ -261,7 +259,7 @@ async function getUserProfileFromStorage() {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(['userProfile'], (result) => {
         if (result && result.userProfile) {
-          console.log("[AdaptAI Storage] Retrieved user profile from storage:", result.userProfile);
+          console.log("[AdaptAI Storage] Retrieved user profile from storage.");
           resolve(result.userProfile);
         } else {
           console.log("[AdaptAI Storage] No profile found. Using fallback default profile.");
@@ -286,6 +284,9 @@ function getDefaultFallbackProfile() {
 // -------------------------------------------------------------
 // SUB-TASK B3: GEMINI API INTEGRATION & STRUCTURED OUTPUTS
 // -------------------------------------------------------------
+
+const GEMINI_MODEL = 'gemini-2.5-flash'; // verify against current Gemini docs
+const API_TIMEOUT_MS = 15000;
 
 // Fallback JSON in case of API error, offline status, or missing key
 const mockGeminiFallback = {
@@ -333,7 +334,7 @@ async function callGeminiApi(systemInstruction, userContent, apiKey) {
     throw new Error("No valid Gemini API Key provided.");
   }
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
   const requestBody = {
     contents: [
@@ -350,13 +351,13 @@ async function callGeminiApi(systemInstruction, userContent, apiKey) {
   };
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 2500);
+  const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
 
   let response;
   try {
     response = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify(requestBody),
       signal: controller.signal
     });
@@ -418,7 +419,8 @@ async function callGroqAPI(systemInstruction, userContent, apiKey) {
       "Content-Type": "application/json",
       "Authorization": `Bearer ${apiKey}`
     },
-    body: JSON.stringify(requestBody)
+    body: JSON.stringify(requestBody),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS)
   });
 
   if (!response.ok) {
@@ -447,7 +449,7 @@ async function handleAiProcessRequest(pageText, tabId) {
   const geminiKey = self.ENV?.GEMINI_API_KEY;
   const groqKey = self.ENV?.GROQ_API_KEY;
   
-  let transformationData = mockGeminiFallback;
+  let transformationData = structuredClone(mockGeminiFallback);
 
   // 3. Invoke API Pipeline with Groq Fallback
   try {
@@ -505,7 +507,7 @@ async function handleAiProcessRequest(pageText, tabId) {
     }
   }
 
-  console.log("[AdaptAI Pipeline] Final Profile-Enforced Payload:", transformationData);
+  console.log("[AdaptAI Pipeline] Payload ready.");
 
   // 5. Dispatch result back to Content Script
   if (tabId && typeof chrome !== 'undefined' && chrome.tabs) {

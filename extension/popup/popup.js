@@ -106,8 +106,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // Bind Navigation Routing for all Popup Links to http://localhost:8080
   const linkMappings = [
     { id: 'link-landing', url: 'http://localhost:8080/index.html' },
-    { id: 'link-onboarding', url: 'http://localhost:8080/extension/onboarding/onboarding.html' },
-    { id: 'link-profile', url: 'http://localhost:8080/extension/profile/profile.html' },
+    { id: 'link-onboarding', url: chrome.runtime.getURL('onboarding/onboarding.html') },
+    { id: 'link-profile', url: chrome.runtime.getURL('profile/profile.html') },
     { id: 'link-demo', url: 'http://localhost:8080/demo/index.html' }
   ];
 
@@ -140,9 +140,9 @@ document.addEventListener('DOMContentLoaded', () => {
         clickCount = 0;
         console.log("[AdaptAI Gesture] Double click detected. Launching profile center...");
         if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
-          chrome.tabs.create({ url: 'http://localhost:8080/extension/profile/profile.html' });
+          chrome.tabs.create({ url: chrome.runtime.getURL('profile/profile.html') });
         } else {
-          window.open('http://localhost:8080/extension/profile/profile.html', '_blank');
+          window.open('../profile/profile.html', '_blank');
         }
       }
     });

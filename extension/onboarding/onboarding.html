@@ -7,9 +7,13 @@
   <link rel="stylesheet" href="../ui/ui.css">
   <style>
     main { max-width: 640px; margin: 0 auto; padding: 48px 24px; }
-    #progress { margin-top: 40px; color: var(--ink-2); }
-    h1 { margin-top: 4px; font-size: 32px; }
+    #steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 40px 0 32px; padding: 0; list-style: none; font-size: 15px; color: var(--ink-2); }
+    #steps li { padding-top: 8px; border-top: 4px solid var(--line); }
+    #steps .done { border-color: var(--ink-2); }
+    #steps [aria-current] { border-color: var(--mark); color: var(--ink); font-weight: 700; box-shadow: 0 -1px 0 var(--edge); }
+    h1 { font-size: 32px; }
     h1:focus { outline: none; }
+    h2 { margin-top: 32px; font-size: 20px; }
     .hint { margin-top: 8px; color: var(--ink-2); }
     fieldset { display: grid; gap: 12px; margin-top: 24px; padding: 0; border: 0; min-width: 0; }
     .option { display: flex; gap: 16px; align-items: flex-start; padding: 16px 20px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
@@ -19,60 +23,89 @@
     .option:has(:checked) b { background: var(--mark); color: var(--on-mark); box-shadow: 0 0 0 3px var(--mark); border-radius: 1px; }
     .option span { display: block; margin-top: 4px; }
     .big { font-size: 24px; line-height: 1.5; }
-    .contrast { padding: 8px 12px; border-radius: 4px; background: #09090b; color: #f4f4f5; }
-    .dyslexic { font-family: 'OpenDyslexic', sans-serif; }
+    .contrast-text { padding: 8px 12px; border-radius: 4px; background: #09090b; color: #f4f4f5; }
+    .dyslexic-text { font-family: 'OpenDyslexic', sans-serif; }
     .area { position: relative; height: 240px; margin-top: 24px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); }
     #motor-target-btn { position: absolute; left: 45%; top: 45%; width: 32px; height: 32px; border: 2px solid var(--on-mark); border-radius: 50%; background: var(--mark); cursor: pointer; }
-    .actions { display: flex; gap: 12px; margin-top: 32px; }
-    .result { margin-top: 24px; padding: 0; list-style: none; font-size: 20px; }
-    .result li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+    #sample { margin-top: 24px; }
+    #shortcuts, #account { margin-top: 12px; }
+    @media (max-width: 520px) { #steps span { display: none; } #steps li { height: 4px; padding: 0; } }
   </style>
 </head>
 <body>
   <main>
     <span class="wordmark">Adapt<span>AI</span></span>
-    <form id="profile-form">
-      <p id="progress">Step 1 of 4</p>
+    <ol id="steps" aria-label="Setup steps">
+      <li><span>Seeing</span></li><li><span>Reading</span></li><li><span>Clicking</span></li><li><span>Check</span></li><li><span>Ready</span></li>
+    </ol>
 
+    <form id="profile-form">
       <div class="step" id="step-1">
         <h1 tabindex="-1">Which is easiest to read?</h1>
-        <p class="hint">You can change everything later.</p>
+        <p class="hint">Four quick choices. You can change everything later.</p>
         <fieldset aria-label="Text size and contrast">
           <label class="option"><input type="radio" name="visual" value="standard" checked><div><b>Normal text</b><span>The library opens at nine and closes at six.</span></div></label>
           <label class="option"><input type="radio" name="visual" value="scaled_text"><div><b>Larger text</b><span class="big">The library opens at nine and closes at six.</span></div></label>
-          <label class="option"><input type="radio" name="visual" value="high_contrast"><div><b>High contrast</b><span class="contrast">The library opens at nine and closes at six.</span></div></label>
-          <label class="option"><input type="radio" name="visual" value="both"><div><b>Larger text and high contrast</b><span class="big contrast">The library opens at nine and closes at six.</span></div></label>
+          <label class="option"><input type="radio" name="visual" value="high_contrast"><div><b>High contrast</b><span class="contrast-text">The library opens at nine and closes at six.</span></div></label>
+          <label class="option"><input type="radio" name="visual" value="both"><div><b>Larger text and high contrast</b><span class="big contrast-text">The library opens at nine and closes at six.</span></div></label>
         </fieldset>
-        <div class="actions"><button type="button" class="btn btn-main" id="btn-next-2">Next</button></div>
+        <div class="actions"><button type="button" class="btn btn-main" data-go="2">Next</button></div>
       </div>
 
       <div class="step" id="step-2" hidden>
         <h1 tabindex="-1">What helps with long text?</h1>
         <p class="hint">Choose any that help, or none.</p>
         <fieldset aria-label="Reading help">
-          <label class="option"><input type="checkbox" name="cognitive" value="simplified"><div><b>Plain language</b><span>An AI service rewrites difficult paragraphs. This sends the text of pages you adapt to that service, and needs a free account.</span></div></label>
-          <label class="option"><input type="checkbox" name="cognitive" value="dyslexic"><div><b>OpenDyslexic letters</b><span class="dyslexic">Letters with heavier bottoms, so they are harder to flip.</span></div></label>
+          <label class="option"><input type="checkbox" name="cognitive" value="dyslexic"><div><b>OpenDyslexic letters</b><span class="dyslexic-text">Letters with heavier bottoms, so they are harder to flip.</span></div></label>
           <label class="option"><input type="checkbox" name="cognitive" value="spacing"><div><b>More space between lines</b><span style="line-height: 2">Lines sit further apart,<br>so it is easier to keep your place.</span></div></label>
+          <label class="option"><input type="checkbox" name="cognitive" value="simplified"><div><b>Plain language</b><span>An AI service rewrites difficult paragraphs when you ask it to. The text of that page is sent to the service. Needs an account.</span></div></label>
         </fieldset>
-        <div class="actions"><button type="button" class="btn" data-back="1">Back</button><button type="button" class="btn btn-main" id="btn-next-3">Next</button></div>
+        <div class="actions"><button type="button" class="btn" data-go="1">Back</button><button type="button" class="btn btn-main" data-go="3">Next</button></div>
       </div>
 
       <div class="step" id="step-3" hidden>
         <h1 tabindex="-1">Click the yellow dot three times</h1>
-        <p class="hint" id="motor-hint" role="status">It moves after each click. If small targets are hard to hit, AdaptAI will make buttons larger.</p>
+        <p class="hint" id="motor-hint" role="status"></p>
         <div class="area" id="motor-area"><button type="button" id="motor-target-btn" aria-label="Target"></button></div>
-        <div class="actions"><button type="button" class="btn" data-back="2">Back</button><button type="button" class="btn btn-main" id="btn-calc-persona">Skip</button></div>
+        <div class="actions"><button type="button" class="btn" data-go="2">Back</button><button type="button" class="btn btn-main" id="motor-next" data-go="4">Skip</button></div>
       </div>
 
       <div class="step" id="step-4" hidden>
-        <h1 tabindex="-1">Your settings</h1>
-        <ul class="result" id="result"></ul>
-        <label class="option" style="margin-top: 24px"><input type="checkbox" id="targets"><div><b>Larger buttons</b><span id="targets-why">Buttons and links get more space around them.</span></div></label>
-        <div class="actions"><button type="button" class="btn" data-back="3">Back</button><button class="btn btn-main" type="submit">Save</button></div>
+        <h1 tabindex="-1">Does this look right?</h1>
+        <p class="hint">This is how pages will look. Go back to change it.</p>
+        <div class="sample" id="sample">
+          <p>The council approved the new library budget on Tuesday. The building will open two hours longer each day from March. <a href="#4">Read the full plan</a></p>
+          <button type="button">Share</button>
+        </div>
+        <fieldset aria-label="Final choices">
+          <label class="option"><input type="checkbox" name="targets" value="on"><div><b>Larger buttons</b><span id="targets-why">Buttons and links get more space around them.</span></div></label>
+          <label class="option"><input type="checkbox" name="auto" value="on" checked><div><b>Adapt every site automatically</b><span>Pages look like this as soon as they open. You can turn it off for any site. Plain language still waits for you to ask.</span></div></label>
+        </fieldset>
+        <div class="actions"><button type="button" class="btn" data-go="3">Back</button><button class="btn btn-main" type="submit">Save</button></div>
       </div>
     </form>
+
+    <div class="step" id="step-5" hidden>
+      <h1 tabindex="-1">AdaptAI is ready</h1>
+      <p class="hint" id="ready-hint"></p>
+      <div id="account-block" hidden>
+        <h2>Create your account</h2>
+        <p class="hint">Plain language needs one. You can also do this later from the AdaptAI menu.</p>
+        <div id="account"></div>
+      </div>
+      <h2>Keyboard shortcuts</h2>
+      <div id="shortcuts"></div>
+      <h2>Keep it in reach</h2>
+      <p class="hint">Click the puzzle piece at the top right of the browser, then the pin next to AdaptAI.</p>
+      <div class="actions">
+        <a class="btn btn-main" href="https://en.wikipedia.org/wiki/Reading" target="_blank">Try it on an article</a>
+        <a class="btn" href="../profile/profile.html">Fine-tune settings</a>
+      </div>
+    </div>
   </main>
   <script src="../lib/core.js"></script>
+  <script src="../ui/shared.js"></script>
   <script src="onboarding.js"></script>
 </body>
 </html>

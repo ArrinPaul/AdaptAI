@@ -2,13 +2,13 @@
 
 Last updated 22 December 2026.
 
-**On your computer only.** Your settings, your sign-in token and your email are kept in the browser's extension storage. Text size, contrast, letters, spacing and larger buttons send nothing anywhere.
+**On your computer only.** Your settings, your sign-in token and your email are kept in the browser's extension storage. Text size, contrast, letters, spacing and larger buttons send nothing anywhere, also when they are applied automatically.
 
 **Sent when you ask for it.**
 
 | Action | What is sent |
 | :--- | :--- |
-| Adapt a page with plain language on | Up to 15 paragraphs or list items from that page |
+| Press Adapt or Plain language, with plain language turned on | Up to 15 paragraphs or list items from that page |
 | Ask a question | Your question, the text you selected, and the page text |
 | Create an account or sign in | Your email and password |
 

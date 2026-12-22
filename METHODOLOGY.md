@@ -21,7 +21,13 @@ The click test thresholds are a judgement, not a clinical measure. `normalizePro
 
 The content script writes the active settings to one `data-adaptai` attribute on the page, and `styles.css` holds one block of rules per setting. A setting that is off changes nothing, so larger text alone keeps the page's colours. The AI has no influence on styling.
 
+Once setup is done, settings apply to each page before it is drawn. The reader can turn this off everywhere or per site. Restore leaves that page alone until it is reloaded. Automatic adapting never starts a rewrite.
+
+For the contrast themes, the content script finds every element that paints its own background and recolours it, including content added later.
+
 ## 3. Plain language
+
+Runs only when the reader presses Adapt or Plain language.
 
 1. Collect up to 15 visible `<p>` elements, and `<li>` elements inside `main` or `article`, longer than 40 characters. Skip navigation, footers, code, editable text, and anything with an image or a control inside.
 2. Stop before the text passes about 7,500 characters. Paragraphs are never cut in half.

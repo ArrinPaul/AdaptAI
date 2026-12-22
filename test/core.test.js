@@ -34,3 +34,14 @@ test('parseRewrite accepts fenced JSON and rejects a wrong count', () => {
   assert.throws(() => core.parseRewrite('{"paragraphs":[1]}', 1));
   assert.throws(() => core.parseRewrite('sorry', 1));
 });
+
+test('shouldAutoAdapt needs finished setup and respects every off switch', () => {
+  const on = { userProfile: {} };
+  const auto = (s, host = 'a.com') => core.shouldAutoAdapt(s, host);
+  assert.equal(auto(on), true);
+  assert.equal(auto({}), false, 'not before setup');
+  assert.equal(auto({ ...on, autoAdapt: false }), false);
+  assert.equal(auto({ ...on, extensionEnabled: false }), false);
+  assert.equal(auto({ ...on, skipSites: ['a.com'] }), false);
+  assert.equal(auto({ ...on, skipSites: ['b.com'] }), true);
+});

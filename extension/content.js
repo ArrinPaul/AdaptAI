@@ -1,5 +1,9 @@
 // Runs in every page: applies the reader's settings, and shows the toolbar and the assistant.
-const { normalizeProfile, fitParagraphs, MAX_PARAGRAPHS } = self.AdaptCore;
+// Wrapped in a block, and skipped if a working copy is here, because it can be added to a page twice.
+if (!self.adaptaiIsRunning?.()) {
+self.adaptaiIsRunning = () => Boolean(chrome.runtime?.id);
+
+const { normalizeProfile, shouldAutoAdapt, fitParagraphs, MAX_PARAGRAPHS } = self.AdaptCore;
 const HOST_ID = 'adaptai-widget-host';
 
 // ---------------------------------------------------------------
@@ -7,6 +11,9 @@ const HOST_ID = 'adaptai-widget-host';
 // ---------------------------------------------------------------
 let originals = [];      // [{ el, nodes }] so links and their event listeners come back exactly
 let adapted = false;
+let automatic = false;   // adapted by itself, not by the reader pressing Adapt
+let dismissed = false;   // the reader pressed Restore, so leave this page alone
+let profile = normalizeProfile();
 let run = 0;             // goes up on every adapt/restore, so a late AI reply is ignored
 let lastRewrite = null;  // { key, paragraphs } so adapting again does not call the AI again
 
@@ -57,33 +64,53 @@ function markBackgrounds(top) {
 let flags = [];      // what is on now, e.g. ['on', 'dark', 'scale']
 let sizes = {};      // CSS variables that go with the flags
 let repairs = 0;
+let changed = new Set(); // elements whose class changed, waiting to be checked
 const themed = () => flags.includes('dark') || flags.includes('light');
+
+const isLoading = () => document.readyState === 'loading';
+// While the page loads its colours are not known yet, so a theme covers everything instead of flashing.
+const wanted = () => [...flags, ...(themed() && isLoading() ? ['loading'] : [])].join(' ');
 
 function showFlags() {
   const root = document.documentElement; // looked up each time: some sites replace it
-  if (themed()) markBackgrounds(document.body);
-  else document.querySelectorAll('[data-adaptai-bg]').forEach((el) => el.removeAttribute('data-adaptai-bg'));
   for (const name of ['--adaptai-scale', '--adaptai-lines']) {
     if (sizes[name]) root.style.setProperty(name, sizes[name]); else root.style.removeProperty(name);
   }
-  if (flags.length) root.dataset.adaptai = flags.join(' '); else delete root.dataset.adaptai;
+  if (flags.length) root.dataset.adaptai = wanted(); else delete root.dataset.adaptai;
+  if (!themed()) document.querySelectorAll('[data-adaptai-bg]').forEach((el) => el.removeAttribute('data-adaptai-bg'));
+  else if (!isLoading()) markBackgrounds(document.body);
 }
 
-// Pages keep adding content, and some rebuild themselves after loading, which wipes out what we added.
+// Pages keep adding content and opening menus, and some rebuild themselves, which wipes out what we added.
 const watcher = new MutationObserver((changes) => {
-  if (!ui || !document.body) return;
-  const lost = !ui.host.isConnected || (document.documentElement.dataset.adaptai || '') !== flags.join(' ');
-  if (lost && repairs < 20) { // the limit stops an endless fight with a page that keeps removing us
-    repairs++;
-    if (!ui.host.isConnected) document.body.append(ui.host);
+  if (!chrome.runtime?.id) { watcher.disconnect(); return; } // the extension was updated: the new copy takes over
+  if (!document.documentElement) return;
+  const lostToolbar = ui && document.body && !ui.host.isConnected;
+  if ((lostToolbar || (document.documentElement.dataset.adaptai || '') !== wanted()) && repairs < 20) {
+    repairs++; // the limit stops an endless fight with a page that keeps removing us
+    if (lostToolbar) document.body.append(ui.host);
     showFlags();
-  } else if (themed()) {
-    for (const { addedNodes } of changes) for (const n of addedNodes) if (n.nodeType === 1 && n.isConnected) markBackgrounds(n);
+    return;
+  }
+  if (!themed() || isLoading()) return;
+  for (const { type, target, addedNodes } of changes) {
+    if (type === 'attributes') {
+      if (!changed.size) setTimeout(checkChanged, 200);
+      changed.add(target);
+    }
+    for (const n of addedNodes) if (n.nodeType === 1 && n.isConnected) markBackgrounds(n);
   }
 });
+function checkChanged() {
+  const list = [...changed].filter((el) => el.isConnected);
+  changed = new Set();
+  if (!themed()) return;
+  if (list.length > 30 || list.some((el) => el.contains(document.body))) markBackgrounds(document.body);
+  else list.forEach(markBackgrounds);
+}
 
-function applySettings(profile) {
-  const p = normalizeProfile(profile);
+function applySettings() {
+  const p = profile;
   flags = ['on'];
   sizes = {};
   if (p.visual.highContrast) flags.push('dark');
@@ -91,35 +118,65 @@ function applySettings(profile) {
   if (p.visual.lineHeight) { flags.push('lines'); sizes['--adaptai-lines'] = p.visual.lineHeight; }
   if (p.cognitive.dyslexicFont) flags.push('font');
   if (p.motor.targetExpansion) flags.push('targets');
+  if (automatic && flags.length === 1) { flags = []; adapted = false; automatic = false; } // nothing to change
   showFlags();
+  updateToolbar();
+}
+
+function restoreText() {
+  run++; // a rewrite still on its way is no longer wanted
+  for (const { el, nodes } of originals) el.replaceChildren(...nodes);
+  originals = [];
 }
 
 function restorePage() {
-  run++;
+  restoreText();
   adapted = false;
+  automatic = false;
   flags = [];
   sizes = {};
   showFlags();
-  for (const { el, nodes } of originals) el.replaceChildren(...nodes);
-  originals = [];
   window.speechSynthesis?.cancel();
   setStatus('');
   updateToolbar();
 }
 
-async function adaptPage() {
-  const thisRun = ++run;
-  const { userProfile } = await chrome.storage.local.get('userProfile');
-  if (thisRun !== run) return;
-  adapted = true;
-  applySettings(userProfile);
-  updateToolbar();
+const SETTINGS = ['extensionEnabled', 'autoAdapt', 'skipSites', 'userProfile'];
+async function loadSettings() {
+  if (!chrome.runtime?.id) { setStatus('AdaptAI was updated. Reload this page to use it'); return { enabled: false, auto: false }; }
+  const stored = await chrome.storage.local.get(SETTINGS);
+  profile = normalizeProfile(stored.userProfile);
+  return { enabled: stored.extensionEnabled !== false, auto: shouldAutoAdapt(stored, location.hostname) };
+}
 
-  // Page text leaves the browser only when the reader asked for plain language.
-  if (!normalizeProfile(userProfile).cognitive.simplifyText) return;
+// Automatic adapting changes only how the page looks. It never sends page text anywhere.
+function adaptAutomatically() {
+  adapted = true;
+  automatic = true;
+  applySettings();
+}
+
+async function toggleAdapt() {
+  if (adapted) {
+    const wasAutomatic = automatic;
+    dismissed = true;
+    restorePage();
+    if (wasAutomatic) setStatus('To always leave this site as it is, open the AdaptAI menu', 6000);
+    return;
+  }
+  if (!(await loadSettings()).enabled) return;
+  dismissed = false;
+  adapted = true;
+  applySettings();
+  if (profile.cognitive.simplifyText) await rewritePage();
+}
+
+// Sends page text to the AI, so it runs only when the reader presses Adapt or Plain language.
+async function rewritePage() {
   const targets = getTargets();
   const paragraphs = fitParagraphs(targets.map(textOf));
-  if (!paragraphs.length) return;
+  if (!paragraphs.length) { setStatus('No long paragraphs found to rewrite', 4000); return; }
+  const thisRun = ++run;
   const key = JSON.stringify(paragraphs);
   if (lastRewrite?.key !== key) {
     setStatus('Rewriting in plain language');
@@ -130,9 +187,8 @@ async function adaptPage() {
   }
   lastRewrite.paragraphs.forEach((text, i) => { if (text) replaceText(targets[i], text); });
   setStatus('Rewritten by AI. Restore shows the original', 6000);
+  updateToolbar();
 }
-
-const toggleAdapt = () => (adapted ? restorePage() : adaptPage());
 
 // Page colours, dark colours, light colours, and back.
 function cycleTheme() {
@@ -165,8 +221,8 @@ async function toggleSpeech() {
   const selected = window.getSelection().toString().trim();
   const parts = selected ? [selected] : getTargets().map(textOf);
   if (!parts.length) { setStatus('No text found to read', 4000); return; }
-  const { userProfile } = await chrome.storage.local.get('userProfile');
-  const rate = normalizeProfile(userProfile).audio.speechRate;
+  await loadSettings();
+  const rate = profile.audio.speechRate;
   synth.cancel();
   setSpeech('playing');
   // One utterance per paragraph: Chrome cuts off a single long one.
@@ -235,7 +291,7 @@ let asking = false;
 let statusTimer;
 
 function mountToolbar() {
-  if (ui) return;
+  if (ui || !document.body) return;
   document.getElementById(HOST_ID)?.remove(); // left behind by an older copy of the extension
   const host = document.createElement('div');
   host.id = HOST_ID;
@@ -264,6 +320,7 @@ function mountToolbar() {
       <div class="status" id="status" role="status" hidden></div>
       <div class="bar" role="toolbar" aria-label="AdaptAI">
         <button class="main" id="adapt-btn" aria-pressed="false">Adapt</button>
+        <button id="plain-btn" hidden>Plain language</button>
         <button id="listen-btn" aria-label="Listen">${ICONS.listen}<span class="label">Listen</span></button>
         <button id="theme-btn" aria-label="Colours">${ICONS.contrast}<span class="label">Colours</span></button>
         <button id="assistant-btn" aria-label="Ask" aria-expanded="false">${ICONS.ask}<span class="label">Ask</span></button>
@@ -273,10 +330,11 @@ function mountToolbar() {
   const $ = (id) => shadow.getElementById(id);
   ui = {
     host, panel: $('panel'), log: $('log'), intro: $('intro'), quote: $('quote'), status: $('status'),
-    adapt: $('adapt-btn'), listen: $('listen-btn'), assistant: $('assistant-btn'),
+    adapt: $('adapt-btn'), plain: $('plain-btn'), listen: $('listen-btn'), assistant: $('assistant-btn'),
     input: $('adaptai-assistant-input'), send: $('adaptai-assistant-send'),
   };
   ui.adapt.addEventListener('click', toggleAdapt);
+  ui.plain.addEventListener('click', rewritePage);
   ui.listen.addEventListener('click', toggleSpeech);
   $('theme-btn').addEventListener('click', cycleTheme);
   ui.assistant.addEventListener('click', toggleAssistant);
@@ -290,7 +348,6 @@ function mountToolbar() {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target === ui.input) { e.preventDefault(); ask(ui.input.value); }
   });
   updateToolbar();
-  watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-adaptai'] });
 }
 
 function unmountToolbar() {
@@ -304,6 +361,7 @@ function updateToolbar() {
   if (!ui) return;
   ui.adapt.textContent = adapted ? 'Restore' : 'Adapt';
   ui.adapt.setAttribute('aria-pressed', String(adapted));
+  ui.plain.hidden = !(adapted && profile.cognitive.simplifyText && !originals.length);
   const label = { idle: 'Listen', playing: 'Pause', paused: 'Resume' }[speech];
   ui.listen.querySelector('.label').textContent = label;
   ui.listen.setAttribute('aria-label', label);
@@ -363,12 +421,32 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request.action === 'get_state') sendResponse({ adapted });
 });
 
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local') return;
-  if (changes.extensionEnabled) { if (changes.extensionEnabled.newValue === false) unmountToolbar(); else mountToolbar(); }
-  if (changes.userProfile && adapted) { restorePage(); adaptPage(); } // show new settings at once
+// Settings changed in the popup or the settings page: show them here at once.
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local' || !SETTINGS.some((k) => changes[k])) return;
+  if (changes.extensionEnabled) { if (changes.extensionEnabled.newValue === false) unmountToolbar(); else start(); return; }
+  if (changes.autoAdapt || changes.skipSites) dismissed = false;
+  const { enabled, auto } = await loadSettings();
+  if (!enabled) return;
+  if (automatic && !auto) restorePage();
+  else if (adapted) {
+    if (!profile.cognitive.simplifyText) restoreText(); // turning it on does not send text: the reader presses the button
+    applySettings();
+  } else if (auto && !dismissed) adaptAutomatically();
 });
 
-chrome.storage.local.get('extensionEnabled').then(({ extensionEnabled }) => {
-  if (extensionEnabled !== false) mountToolbar();
-});
+// Runs before the page is drawn, so settings show from the start instead of after a flash.
+async function start() {
+  const { enabled, auto } = await loadSettings();
+  if (!enabled) return;
+  dismissed = false;
+  watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-adaptai', 'class'] });
+  if (auto) adaptAutomatically();
+  else showFlags(); // clears anything an older copy of the extension left behind
+  const ready = () => { mountToolbar(); showFlags(); };
+  if (isLoading()) document.addEventListener('DOMContentLoaded', ready, { once: true });
+  else ready();
+  if (document.readyState !== 'complete') window.addEventListener('load', showFlags, { once: true }); // late stylesheets
+}
+if (document.documentElement?.localName === 'html') start();
+}

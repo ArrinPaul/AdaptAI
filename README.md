@@ -49,7 +49,8 @@ AI is optional. If you turn on plain language, difficult paragraphs are rewritte
 
 | Area | What it does |
 | :--- | :--- |
-| **Setup** | Four short steps. A click test suggests larger buttons if small targets are slow or hard for you to hit |
+| **Automatic** | Your settings apply to every site as it opens. Turn it off everywhere, or for one site from the toolbar menu. Never sends page text |
+| **Setup** | Five short steps with a preview. A click test suggests larger buttons if small targets are slow or hard for you to hit |
 | **Settings page** | Change every setting at any time, with a live preview |
 | **Seeing** | High contrast, text up to 2×, line spacing |
 | **Reading** | OpenDyslexic letters, and plain-language rewriting of up to 15 paragraphs or list items |
@@ -57,7 +58,7 @@ AI is optional. If you turn on plain language, difficult paragraphs are rewritte
 | **Listening** | Reads your selection or the page aloud, with pause, resume and speed |
 | **Assistant** | Answers questions about the page or the text you selected |
 | **Restore** | Puts the page back exactly as it was, at once |
-| **Shortcuts** | `Ctrl+Shift+A` adapts or restores. `Ctrl+Shift+U` opens the assistant. (`Command` on Mac) |
+| **Shortcuts** | `Alt+A` adapts or restores. `Ctrl+Shift+U` opens the assistant (`Option+A` and `Command+Shift+U` on Mac). Change them at `chrome://extensions/shortcuts` |
 
 ## Quickstart
 
@@ -65,7 +66,7 @@ To use everything except the AI features, you only need Chrome 120 or later (or 
 
 1. Download this repository and open `chrome://extensions`.
 2. Turn on **Developer mode**, click **Load unpacked** and choose the `extension/` folder.
-3. Follow the setup page that opens, then press `Ctrl+Shift+A` on any article.
+3. Follow the setup page that opens, then open any article.
 
 For plain language and the assistant, also run the backend. It needs [Node](https://nodejs.org) 22.13 or later and a key from [Gemini](https://aistudio.google.com/), [Groq](https://console.groq.com/) or both:
 
@@ -91,8 +92,8 @@ sequenceDiagram
     participant W as Service worker
     participant S as Backend
     participant A as Gemini or Groq
-    U->>C: Adapt
-    C->>C: Apply saved settings at once
+    C->>C: Apply saved settings as the page opens
+    U->>C: Adapt, or Plain language
     opt Plain language is on
         C->>W: Up to 15 paragraphs
         W->>S: Paragraphs and sign-in token
@@ -165,7 +166,7 @@ Every pull request runs all of these plus CodeQL. `main` accepts a change only w
 | "No AI key is set on the server" | Add `GEMINI_API_KEY` or `GROQ_API_KEY` to `.env` and restart |
 | "The AI service is not responding" | The backend prints the reason. Often the key or model name is wrong |
 | Nothing happens on a page | Chrome blocks extensions on its own pages and the Web Store |
-| A shortcut does nothing | Another extension may use it. Change it at `chrome://extensions/shortcuts` |
+| A shortcut does nothing | The toolbar icon shows **Off** or **!** when AdaptAI is off or the page is off limits. If a shortcut says "Not set" in the AdaptAI menu, another program uses those keys. Pick others at `chrome://extensions/shortcuts` |
 
 ## Contributing
 

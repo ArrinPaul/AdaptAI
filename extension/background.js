@@ -12,7 +12,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 // ---- Talking to a tab ----
 async function addToTab(tabId) {
   await chrome.scripting.insertCSS({ target: { tabId }, files: ['styles.css'] });
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['lib/core.js', 'content.js'] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['lib/core.js', 'lib/strings.js', 'content.js'] });
 }
 async function sendToTab(tabId, message) {
   try {
@@ -54,15 +54,19 @@ async function callBackend(path, body, token) {
     throw new Error('Cannot reach the AdaptAI server');
   }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && token) await chrome.storage.local.remove(['authToken', 'authEmail']);
+  if (res.status === 401 && token) await signOut();
   if (!res.ok) throw new Error(data.error || `The server returned an error (${res.status})`);
   return data;
 }
 
-async function signIn(path, { email, password }) {
-  const { token } = await callBackend(path, { email, password });
-  await chrome.storage.local.set({ authToken: token, authEmail: email.toLowerCase() });
+// step: signup, login, verify, forgot, reset or delete.
+async function account({ step, email, password, code }) {
+  const reply = await callBackend(`/auth/${step}`, { email, password, code });
+  if (reply.token) await chrome.storage.local.set({ authToken: reply.token, authEmail: email.toLowerCase(), authVerified: reply.verified });
+  if (step === 'verify') await chrome.storage.local.set({ authVerified: true });
+  if (step === 'delete') await signOut();
 }
+const signOut = () => chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']);
 
 async function callAi(path, body) {
   const { authToken } = await chrome.storage.local.get('authToken');
@@ -71,11 +75,12 @@ async function callAi(path, body) {
 }
 
 const handlers = {
-  rewrite: ({ paragraphs }) => callAi('/ai/rewrite', { paragraphs }),
-  ask: ({ question, selectedText, pageText }) => callAi('/ai/ask', { question, selectedText, pageText }),
-  auth_login: (m) => signIn('/auth/login', m),
-  auth_signup: (m) => signIn('/auth/signup', m),
-  auth_logout: () => chrome.storage.local.remove(['authToken', 'authEmail']),
+  rewrite: ({ paragraphs, language }) => callAi('/ai/rewrite', { paragraphs, language }),
+  ask: ({ question, selectedText, pageText, language }) => callAi('/ai/ask', { question, selectedText, pageText, language }),
+  explain: ({ word, sentence, language }) => callAi('/ai/explain', { word, sentence, language }),
+  account,
+  sign_out: signOut,
+  open_pdf: ({ url }) => { chrome.tabs.create({ url: `pdf/reader.html?src=${encodeURIComponent(url)}` }); return Promise.resolve(); },
   to_tab: ({ tabId, message }) => sendToTab(tabId, message),
 };
 

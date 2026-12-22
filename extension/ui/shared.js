@@ -9,9 +9,17 @@ function fillList(list, texts) {
   }));
 }
 
+// Changing the language reloads the page. Setup keeps its answers in sessionStorage, so nothing is lost.
+async function showLanguages(select) {
+  const { language = 'auto' } = await chrome.storage.local.get('language');
+  const options = [['auto', t('Same as the browser')], ...Object.entries(self.AdaptStrings.UI_LANGUAGES)];
+  select.replaceChildren(...options.map(([value, name]) => new Option(name, value, false, value === language)));
+  select.addEventListener('change', async () => { await chrome.storage.local.set({ language: select.value }); location.reload(); });
+}
+
 function showSample(el, profile) {
   const p = self.AdaptCore.normalizeProfile(profile);
-  el.classList.toggle('contrast', p.visual.highContrast);
+  el.dataset.theme = p.visual.theme;
   el.classList.toggle('dyslexic', p.cognitive.dyslexicFont);
   el.classList.toggle('targets', p.motor.targetExpansion);
   el.style.setProperty('--s', p.visual.fontScale);
@@ -23,10 +31,21 @@ function applyToPage(profile) {
   const p = self.AdaptCore.normalizeProfile(profile || {});
   const root = document.documentElement;
   root.style.setProperty('--size', Math.min(p.visual.fontScale, 1.6));
-  root.classList.toggle('contrast', p.visual.highContrast);
+  root.dataset.theme = p.visual.theme;
   root.classList.toggle('dyslexic', p.cognitive.dyslexicFont);
   root.classList.toggle('spacing', Boolean(p.visual.lineHeight));
 }
+
+// Every AdaptAI page calls this first. t() translates one text.
+let t = (text) => text;
+async function loadLanguage() {
+  const { language } = await chrome.storage.local.get('language');
+  t = self.AdaptStrings.translator(language);
+  document.documentElement.lang = t.language;
+  document.title = t(document.title);
+  self.AdaptStrings.translateTree(document.body, t);
+}
+const describe = (profile) => self.AdaptCore.describeProfile(profile).map(([text, value]) => t(text, value));
 
 // Shows the keys the browser really assigned. It drops ours without warning when something else uses them.
 async function showShortcuts(container) {
@@ -36,48 +55,100 @@ async function showShortcuts(container) {
     row.className = 'shortcut';
     const keys = commands.find((c) => c.name === name)?.shortcut;
     const key = document.createElement(keys ? 'kbd' : 'span');
-    key.textContent = keys || 'Not set';
-    row.append(label, key);
+    key.textContent = keys || t('Not set');
+    row.append(t(label), key);
     return row;
   });
   const change = document.createElement('button');
   change.type = 'button';
   change.className = 'link';
-  change.textContent = 'Change shortcuts';
+  change.textContent = t('Change shortcuts');
   change.addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
   container.replaceChildren(...rows, change);
 }
 
 function showAccount(container) {
   container.innerHTML = `
-    <div id="auth-signed-out">
-      <form id="auth-form">
-        <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" required></label>
-        <label class="field"><span>Password, 8 or more characters</span><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required></label>
-        <div class="pair"><button class="btn" id="auth-login">Sign in</button><button class="btn" id="auth-signup">Create account</button></div>
-      </form>
+    <form id="auth-form">
+      <label class="field"><span>Email</span><input id="auth-email" type="email" autocomplete="email" required></label>
+      <label class="field"><span id="password-label">Password, 8 or more characters</span><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required></label>
+      <div class="pair"><button class="btn" id="auth-login">Sign in</button><button class="btn" id="auth-signup">Create account</button></div>
+      <button type="button" class="link" id="auth-forgot">Forgot your password?</button>
+    </form>
+    <form id="code-form" hidden>
+      <p class="msg" id="code-hint"></p>
+      <label class="field"><span>Six-digit code</span><input id="auth-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+      <label class="field" id="new-password-field"><span>New password, 8 or more characters</span><input id="new-password" type="password" autocomplete="new-password" minlength="8"></label>
+      <button class="btn">Continue</button>
+      <button type="button" class="link" id="code-resend">Send a new code</button>
+      <button type="button" class="link" id="code-cancel">Cancel</button>
+    </form>
+    <form id="delete-form" hidden>
+      <p class="msg">This deletes your account for good. Your settings on this computer stay.</p>
+      <label class="field"><span>Your password</span><input id="delete-password" type="password" autocomplete="current-password" required></label>
+      <div class="pair"><button type="button" class="btn" id="delete-cancel">Cancel</button><button class="btn danger">Delete account</button></div>
+    </form>
+    <div id="auth-signed-in" hidden>
+      <p class="msg" id="auth-who"></p>
+      <div class="pair"><button type="button" class="btn" id="auth-logout">Sign out</button><button type="button" class="btn" id="auth-delete">Delete account</button></div>
     </div>
-    <div id="auth-signed-in" class="line" hidden><span class="msg" id="auth-who"></span><button type="button" class="btn small" id="auth-logout">Sign out</button></div>
     <p class="msg" id="auth-msg" role="status"></p>`;
-  const say = (text, isError = false) => { $('auth-msg').textContent = text; $('auth-msg').classList.toggle('error', isError); };
+  self.AdaptStrings.translateTree(container, t);
+
+  let view = 'form'; // form | verify | reset | delete, while not simply signed in
+  let email = '';
+  const say = (text, isError = false) => { $('auth-msg').textContent = text ? t(text) : ''; $('auth-msg').classList.toggle('error', isError); };
   async function render() {
-    const { authToken, authEmail } = await chrome.storage.local.get(['authToken', 'authEmail']);
-    $('auth-signed-in').hidden = !authToken;
-    $('auth-signed-out').hidden = Boolean(authToken);
-    $('auth-who').textContent = authToken ? `Signed in as ${authEmail}` : '';
+    const { authToken, authEmail, authVerified } = await chrome.storage.local.get(['authToken', 'authEmail', 'authVerified']);
+    if (authToken) email = authEmail;
+    if (authToken && authVerified === false && view === 'form') view = 'verify';
+    const codeView = view === 'verify' || view === 'reset';
+    $('auth-form').hidden = Boolean(authToken) || codeView;
+    $('code-form').hidden = !codeView;
+    $('delete-form').hidden = view !== 'delete';
+    $('auth-signed-in').hidden = !authToken || view !== 'form';
+    $('auth-who').textContent = authToken ? t('Signed in as {0}', authEmail) : '';
+    $('new-password-field').hidden = view !== 'reset';
+    $('new-password').required = view === 'reset';
+    $('code-cancel').hidden = view === 'verify' && !authToken;
+    $('code-hint').textContent = t('We sent a code to {0}. It works for 15 minutes.', email);
   }
+  // Runs one account step. Returns true when it worked, and shows the reason when it did not.
+  async function step(name, details, working) {
+    say(working);
+    const reply = await chrome.runtime.sendMessage({ action: 'account', step: name, email, ...details });
+    say(reply.ok ? '' : reply.error, !reply.ok);
+    return reply.ok;
+  }
+  const show = (next) => { view = next; container.querySelectorAll('input:not(#auth-email)').forEach((el) => { el.value = ''; }); return render(); };
+
   // Enter submits as "Sign in", the first button. The browser checks the email and password length.
   $('auth-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    email = $('auth-email').value.trim();
     const signup = e.submitter?.id === 'auth-signup';
-    say(signup ? 'Creating your account' : 'Signing in');
-    const reply = await chrome.runtime.sendMessage({
-      action: signup ? 'auth_signup' : 'auth_login', email: $('auth-email').value.trim(), password: $('auth-password').value,
-    });
-    say(reply.ok ? '' : reply.error, !reply.ok);
-    if (reply.ok) $('auth-password').value = '';
-    render();
+    if (await step(signup ? 'signup' : 'login', { password: $('auth-password').value }, signup ? 'Creating your account' : 'Signing in')) show('form');
   });
-  $('auth-logout').addEventListener('click', async () => { await chrome.runtime.sendMessage({ action: 'auth_logout' }); render(); });
+  $('auth-forgot').addEventListener('click', async () => {
+    email = $('auth-email').value.trim();
+    if (!email || !$('auth-email').checkValidity()) { say('Type your email first', true); $('auth-email').focus(); return; }
+    if (await step('forgot', {}, 'Sending a code')) show('reset');
+  });
+  $('code-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const code = $('auth-code').value;
+    const ok = view === 'reset' ? await step('reset', { code, password: $('new-password').value }, 'Checking') : await step('verify', { code }, 'Checking');
+    if (ok) show('form');
+  });
+  // A reset code also confirms the address, so one kind of code is enough.
+  $('code-resend').addEventListener('click', async () => { if (await step('forgot', {}, 'Sending a code')) say('A new code is on its way'); });
+  $('code-cancel').addEventListener('click', async () => { if (view === 'verify') await chrome.runtime.sendMessage({ action: 'sign_out' }); say(''); show('form'); });
+  $('auth-logout').addEventListener('click', async () => { await chrome.runtime.sendMessage({ action: 'sign_out' }); show('form'); });
+  $('auth-delete').addEventListener('click', () => { say(''); show('delete'); });
+  $('delete-cancel').addEventListener('click', () => { say(''); show('form'); });
+  $('delete-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (await step('delete', { password: $('delete-password').value }, 'Deleting')) { await show('form'); say('Your account is deleted'); }
+  });
   render();
 }

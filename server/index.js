@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { DatabaseSync } = require('node:sqlite');
-const { fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt } = require('../extension/lib/core.js');
+const { fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt, buildExplainPrompt } = require('../extension/lib/core.js');
 
 const scrypt = promisify(crypto.scrypt);
 const MAX_BODY = 64 * 1024;
@@ -229,11 +229,13 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     if (task === 'rewrite') {
       const paragraphs = fitParagraphs(body.paragraphs);
       if (!paragraphs.length) throw fail(400, 'Nothing to rewrite');
-      return { paragraphs: await callAi(buildRewritePrompt(paragraphs), true, (t) => parseRewrite(t, paragraphs.length)) };
+      return { paragraphs: await callAi(buildRewritePrompt(paragraphs, body.language), true, (t) => parseRewrite(t, paragraphs.length)) };
     }
-    if (typeof body.question !== 'string' || !body.question.trim()) throw fail(400, 'Type a question first');
+    const wanted = task === 'explain' ? body.word : body.question;
+    if (typeof wanted !== 'string' || !wanted.trim()) throw fail(400, task === 'explain' ? 'Select a word first' : 'Type a question first');
+    const prompt = task === 'explain' ? buildExplainPrompt(body.word, body.sentence, body.language) : buildAskPrompt(body.question, body.selectedText, body.pageText, body.language);
     return {
-      text: await callAi(buildAskPrompt(body.question, body.selectedText, body.pageText), false, (t) => {
+      text: await callAi(prompt, false, (t) => {
         if (!t || !t.trim()) throw new Error('empty answer');
         return t.trim();
       }),
@@ -245,6 +247,7 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     ...Object.fromEntries(Object.keys(accountActions).map((a) => [`POST /auth/${a}`, (req) => account(req, a)])),
     'POST /ai/rewrite': (req) => ai(req, 'rewrite'),
     'POST /ai/ask': (req) => ai(req, 'ask'),
+    'POST /ai/explain': (req) => ai(req, 'explain'),
   };
 
   const server = http.createServer(async (req, res) => {

@@ -22,11 +22,11 @@ function showStep() {
 // ---- Answers ----
 const readAnswers = () => {
   const data = new FormData(form);
-  return { size: data.get('size'), contrast: data.get('contrast'), cognitive: data.getAll('cognitive'), targets: data.has('targets'), auto: data.has('auto') };
+  return { size: data.get('size'), theme: data.get('theme'), cognitive: data.getAll('cognitive'), targets: data.has('targets'), auto: data.has('auto') };
 };
 function fillAnswers(a) {
   form.elements.size.value = a.size;
-  form.elements.contrast.value = a.contrast;
+  form.elements.theme.value = a.theme;
   form.querySelectorAll('[name=cognitive]').forEach((el) => { el.checked = a.cognitive.includes(el.value); });
   form.elements.targets.checked = a.targets;
   form.elements.auto.checked = a.auto;
@@ -37,7 +37,7 @@ function answersFrom({ userProfile, autoAdapt }) {
   const p = self.AdaptCore.normalizeProfile(userProfile);
   return {
     size: nearestSize(p.visual.fontScale),
-    contrast: p.visual.highContrast ? 'high' : 'page',
+    theme: p.visual.theme,
     cognitive: [p.cognitive.dyslexicFont && 'dyslexic', p.visual.lineHeight && 'spacing', p.cognitive.simplifyText && 'simplified'].filter(Boolean),
     targets: p.motor.targetExpansion,
     auto: autoAdapt !== false,
@@ -48,14 +48,16 @@ function readProfile() {
   const before = self.AdaptCore.normalizeProfile(saved.userProfile || {});
   return {
     visual: {
-      highContrast: a.contrast === 'high',
+      // Themes chosen on the settings page are not all offered here, so none may be selected.
+      theme: a.theme || before.visual.theme,
       // Running setup again keeps sizes that were fine-tuned on the settings page.
       fontScale: nearestSize(before.visual.fontScale) === a.size ? before.visual.fontScale : Number(a.size),
       lineHeight: a.cognitive.includes('spacing') ? before.visual.lineHeight ?? 1.8 : null,
     },
-    cognitive: { dyslexicFont: a.cognitive.includes('dyslexic'), simplifyText: a.cognitive.includes('simplified') },
+    cognitive: { dyslexicFont: a.cognitive.includes('dyslexic'), simplifyText: a.cognitive.includes('simplified'), language: before.cognitive.language },
     motor: { targetExpansion: a.targets },
     audio: before.audio,
+    tools: before.tools,
   };
 }
 
@@ -88,8 +90,8 @@ function startMotorTest() {
   misses = 0;
   startedAt = performance.now();
   $('motor-target-btn').disabled = false;
-  $('motor-next').textContent = 'Skip';
-  $('motor-hint').textContent = 'It moves after each click. If small targets are hard to hit, AdaptAI will suggest larger buttons.';
+  $('motor-next').textContent = t('Skip');
+  $('motor-hint').textContent = t('It moves after each click. If small targets are hard to hit, AdaptAI will suggest larger buttons.');
 }
 $('motor-area').addEventListener('click', (e) => {
   if (clicks >= 3) return;
@@ -98,16 +100,16 @@ $('motor-area').addEventListener('click', (e) => {
   if (clicks < 3) {
     e.target.style.left = `${10 + Math.random() * 75}%`;
     e.target.style.top = `${10 + Math.random() * 70}%`;
-    $('motor-hint').textContent = `${3 - clicks} more`;
+    $('motor-hint').textContent = t('{0} more', 3 - clicks);
     return;
   }
   const slow = (performance.now() - startedAt) / 3 > SLOW_MS || misses >= 2;
   form.elements.targets.checked = slow;
   form.dispatchEvent(new Event('change'));
-  $('targets-why').textContent = slow ? 'Turned on, because the small dot took a while to hit.' : 'Left off, because you hit the small dot easily.';
-  $('motor-hint').textContent = 'Done';
+  $('targets-why').textContent = slow ? t('Turned on, because the small dot took a while to hit.') : t('Left off, because you hit the small dot easily.');
+  $('motor-hint').textContent = t('Done');
   e.target.disabled = true;
-  $('motor-next').textContent = 'Next';
+  $('motor-next').textContent = t('Next');
   $('motor-next').focus();
 });
 
@@ -116,15 +118,16 @@ async function showReady() {
   const { userProfile, autoAdapt } = await chrome.storage.local.get(['userProfile', 'autoAdapt']);
   if (!userProfile) { location.hash = 1; return; } // opened directly, before finishing
   $('ready-hint').textContent = autoAdapt !== false
-    ? 'Your settings now apply to every site you open. The toolbar in the corner of each page can restore it.'
-    : 'Press Adapt in the corner of any page to use your settings.';
+    ? t('Your settings now apply to every site you open. The toolbar in the corner of each page can restore it.')
+    : t('Press Adapt in the corner of any page to use your settings.');
   $('account-block').hidden = !self.AdaptCore.normalizeProfile(userProfile).cognitive.simplifyText;
 }
 
 document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
 window.addEventListener('hashchange', showStep);
 
-chrome.storage.local.get(['userProfile', 'autoAdapt']).then((stored) => {
+Promise.all([chrome.storage.local.get(['userProfile', 'autoAdapt']), loadLanguage()]).then(([stored]) => {
+  showLanguages($('language'));
   saved = stored;
   const draft = sessionStorage.getItem('setup');
   if (draft) fillAnswers(JSON.parse(draft));

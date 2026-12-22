@@ -4,24 +4,28 @@
 @font-face { font-family: 'AdaptAI Atkinson'; font-weight: 400; src: url('chrome-extension://__MSG_@@extension_id__/fonts/atkinson-400.woff2') format('woff2'); }
 @font-face { font-family: 'AdaptAI Atkinson'; font-weight: 700; src: url('chrome-extension://__MSG_@@extension_id__/fonts/atkinson-700.woff2') format('woff2'); }
 
-/* Contrast themes */
-html[data-adaptai~="dark"] { --adaptai-bg: #09090b; --adaptai-text: #f4f4f5; --adaptai-link: #93c5fd; color-scheme: dark; }
-html[data-adaptai~="light"] { --adaptai-bg: #ffffff; --adaptai-text: #09090b; --adaptai-link: #1d4ed8; color-scheme: light; }
+/* Colour themes. The same values are in ui/ui.css for AdaptAI's own pages. */
+html[data-adaptai~="theme-dark"] { --adaptai-bg: #09090b; --adaptai-text: #f4f4f5; --adaptai-link: #93c5fd; color-scheme: dark; }
+html[data-adaptai~="theme-light"] { --adaptai-bg: #ffffff; --adaptai-text: #09090b; --adaptai-link: #1e40af; color-scheme: light; }
+html[data-adaptai~="theme-cream"] { --adaptai-bg: #fbf3e0; --adaptai-text: #2b2620; --adaptai-link: #1d4080; color-scheme: light; }
+html[data-adaptai~="theme-blue"] { --adaptai-bg: #e3eefb; --adaptai-text: #16243a; --adaptai-link: #1a3a80; color-scheme: light; }
+html[data-adaptai~="theme-green"] { --adaptai-bg: #e2f1e4; --adaptai-text: #17291b; --adaptai-link: #1a3f7a; color-scheme: light; }
+html[data-adaptai~="theme-yellow"] { --adaptai-bg: #000000; --adaptai-text: #ffe600; --adaptai-link: #7fdbff; color-scheme: dark; }
 
 /* content.js marks every element that paints its own background, whatever its tag. */
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]),
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :is(body, [data-adaptai-bg]) { background-color: var(--adaptai-bg) !important; }
+html[data-adaptai~="themed"],
+html[data-adaptai~="themed"] :is(body, [data-adaptai-bg]) { background-color: var(--adaptai-bg) !important; }
 html[data-adaptai~="loading"] :not(svg, svg *, img, picture, video, canvas, iframe) { background-color: var(--adaptai-bg) !important; }
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) [data-adaptai-bg="gradient"] { background-image: none !important; }
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) [data-adaptai-bg="icon"] { background-color: var(--adaptai-text) !important; }
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :not(svg, svg *) {
+html[data-adaptai~="themed"] [data-adaptai-bg="gradient"] { background-image: none !important; }
+html[data-adaptai~="themed"] [data-adaptai-bg="icon"] { background-color: var(--adaptai-text) !important; }
+html[data-adaptai~="themed"] :not(svg, svg *) {
   color: var(--adaptai-text) !important;
   -webkit-text-fill-color: currentcolor !important;
   border-color: color-mix(in srgb, var(--adaptai-text) 45%, transparent) !important;
   text-shadow: none !important;
 }
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) :is(a[href], a[href] :not(svg, svg *)) { color: var(--adaptai-link) !important; }
-html:is([data-adaptai~="dark"], [data-adaptai~="light"]) a[href] { text-decoration: underline !important; }
+html[data-adaptai~="themed"] :is(a[href], a[href] :not(svg, svg *)) { color: var(--adaptai-link) !important; }
+html[data-adaptai~="themed"] a[href] { text-decoration: underline !important; }
 
 /* Text */
 html[data-adaptai~="font"] :is(body, p, h1, h2, h3, h4, h5, h6, li, dt, dd, a, label, td, th, blockquote, button, input, textarea) {
@@ -42,3 +46,12 @@ html[data-adaptai~="targets"] :is(button, [role="button"], input[type="button"],
 }
 html[data-adaptai~="targets"] :is(nav a, li a) { padding-block: 8px !important; }
 html[data-adaptai~="targets"] :is(input[type="checkbox"], input[type="radio"]) { min-width: 24px !important; min-height: 24px !important; }
+
+/* Reading aloud: the paragraph being read, and the word being spoken */
+::highlight(adaptai-line) { background-color: #fff3bf; color: #172033; }
+::highlight(adaptai-word) { background-color: #172033; color: #ffe16b; }
+
+/* Focus mode: only the article, and only the paragraph in use at full strength */
+html[data-adaptai~="focus"] [data-adaptai-hide] { display: none !important; }
+html[data-adaptai~="focus"] [data-adaptai-dim] { opacity: .3 !important; transition: opacity .15s ease-out !important; }
+@media (prefers-reduced-motion: reduce) { html[data-adaptai~="focus"] [data-adaptai-dim] { transition: none !important; } }

@@ -19,6 +19,9 @@ const PAGE = `<!doctype html><title>Article</title><body style="background:#fff;
 <div style="background:#fff"><table style="background:linear-gradient(#fff,#eee);color:#333"><tr><td>Opening hours</td></tr></table><span style="color:#444">Closed on Sunday</span></div>
 <button id="b" style="padding:0">Go</button></main></body>`;
 
+const para = (n) => `Paragraph ${n} talks about the library budget and the plans for spring, with enough words to be a real one.`;
+const LONG_PAGE = `<!doctype html><html lang="en"><title>Long</title><body><nav id="menu"><a href="/">Home</a></nav><div id="wrap"><main><h1>The plan</h1>${Array.from({ length: 12 }, (_, i) => `<p id="p${i}">${para(i)}</p>`).join('')}</main><aside id="side">Related stories and adverts</aside></div></body></html>`;
+
 // Lowest text contrast ratio on the page, measured against the background really painted behind the text.
 const worstContrast = (page) => page.evaluate(() => {
   const rgba = (s) => (s.match(/[\d.]+/g) || []).map(Number);
@@ -38,6 +41,8 @@ const worstContrast = (page) => page.evaluate(() => {
   return worst;
 });
 
+const prompts = [];
+let pdf = null;
 let ctx, sw, id, site, api, base, aiCalls = 0;
 
 const setStore = (v) => sw.evaluate((x) => chrome.storage.local.set(x), v);
@@ -61,7 +66,10 @@ async function open(url = base) {
 }
 
 test.before(async () => {
-  site = http.createServer((q, r) => { r.setHeader('Content-Type', 'text/html'); r.end(PAGE); });
+  site = http.createServer((q, r) => {
+    if (q.url === '/doc.pdf') { r.setHeader('Content-Type', 'application/pdf'); r.end(pdf); return; }
+    r.setHeader('Content-Type', 'text/html; charset=utf-8'); r.end(q.url === '/long' ? LONG_PAGE : PAGE);
+  });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${site.address().port}/`;
 
@@ -69,7 +77,8 @@ test.before(async () => {
   const fetchImpl = async (_u, opt) => {
     aiCalls++;
     const sent = opt.body;
-    const text = sent.includes('Question:') ? 'It is about the budget.'
+    prompts.push(sent);
+    const text = sent.includes('Word or phrase:') ? 'A plan for spending money.' : sent.includes('Question:') ? 'It is about the budget.'
       : JSON.stringify({ paragraphs: ['The committee approved the budget.', 'The finance office published the annual report in spring.'] });
     return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
   };
@@ -113,10 +122,10 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   await shot(page, 'setup-1');
   await page.locator('label', { has: page.locator('[value="1.6"]') }).click();
   assert.equal(await page.evaluate(() => document.querySelector('.s1').getBoundingClientRect().height > 0 && getComputedStyle(document.body).zoom), '1.6', 'setup itself grows');
-  await page.locator('label', { has: page.locator('[name=contrast][value=high]') }).click();
+  await page.locator('label', { has: page.locator('[name=theme][value=dark]') }).click();
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(9, 9, 11)', 'setup itself changes colour');
   await shot(page, 'setup-1-chosen');
-  await page.locator('label', { has: page.locator('[name=contrast][value=page]') }).click();
+  await page.locator('label', { has: page.locator('[name=theme][value=page]') }).click();
   await next();
   await page.locator('label', { has: page.locator('[value=simplified]') }).click();
   await page.reload();
@@ -196,7 +205,7 @@ test('popup: create an account through the real backend, sign out, sign in', asy
   await shot(page, 'popup-in');
   assert.ok((await getStore('authToken')).authToken);
   await page.click('#auth-logout');
-  await page.waitForSelector('#auth-signed-out:not([hidden])');
+  await page.waitForSelector('#auth-form:not([hidden])');
   await page.fill('#auth-email', 'reader@example.com');
   await page.fill('#auth-password', 'wrong-password');
   await page.click('#auth-login');
@@ -296,6 +305,143 @@ test('switching the extension off removes the toolbar and restores the page', as
   await setStore({ extensionEnabled: true });
   await page.locator('#adaptai-widget-host').waitFor({ state: 'attached', timeout: 5000 });
   await page.close();
+});
+
+test('listening highlights the spoken word, moves on, and stops', async () => {
+  await setStore({ userProfile: profile({ visual: { fontScale: 1.1 } }), autoAdapt: false, skipSites: [], siteSettings: {} });
+  const page = await open(`${base}long`);
+  await page.bringToFront();
+  // A stand-in voice, put in the extension's own copy of the page. It speaks when the test says so.
+  const inExtension = (func, args = []) => sw.evaluate(async ({ code, args }) => {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const run = { stub: () => { self.said = []; Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { getVoices: () => [], speak: (u) => self.said.push(u), cancel() {}, pause() {}, resume() {} } }); },
+      word: (i, n) => { const u = self.said.at(-1); u.onstart?.(); u.onboundary({ name: 'word', charIndex: i, charLength: n }); return [u.text, String([...CSS.highlights.get('adaptai-word')][0]), CSS.highlights.has('adaptai-line')]; },
+      end: () => { self.said.at(-1).onend(); return [self.said.length, self.said.at(-1).text]; },
+      left: () => [CSS.highlights.has('adaptai-word'), CSS.highlights.has('adaptai-line')] }[code];
+    return (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: run, args }))[0].result;
+  }, { code: func, args });
+  await inExtension('stub');
+  await page.locator('#listen-btn').click();
+  await page.locator('#stop-btn').waitFor();
+  assert.deepEqual(await inExtension('word', [4, 4]), ['The plan', 'plan', true]);
+  assert.deepEqual(await inExtension('end'), [2, para(0)]);
+  await inExtension('word', [0, 9]);
+  await shot(page, 'listening');
+  await page.locator('#stop-btn').click();
+  assert.deepEqual(await inExtension('left'), [false, false]);
+  await page.close();
+});
+
+test('focus mode hides clutter, dims all but one paragraph, and puts everything back', async () => {
+  const page = await open(`${base}long`);
+  await page.locator('#focus-btn').click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-adaptai-dim]').length > 5);
+  assert.equal(await page.locator('#menu').isVisible(), false);
+  assert.equal(await page.locator('#side').isVisible(), false);
+  assert.equal(await page.locator('main :is(h1, p):not([data-adaptai-dim])').count(), 1);
+  await page.locator('#p3').hover();
+  assert.equal(await page.locator('main :is(h1, p):not([data-adaptai-dim])').getAttribute('id'), 'p3');
+  await page.waitForTimeout(200); await shot(page, 'focus');
+  await page.locator('#focus-btn').click();
+  assert.equal(await page.locator('#menu').isVisible(), true);
+  assert.equal(await page.locator('[data-adaptai-dim], [data-adaptai-hide]').count(), 0);
+  await page.close();
+});
+
+test('account: reset a forgotten password, then delete the account', async (t) => {
+  const codes = [];
+  t.mock.method(console, 'log', (line) => { const m = /Code for reset@example.com: (\d{6})/.exec(line); if (m) codes.push(m[1]); });
+  const before = await getStore(['authToken', 'authEmail', 'authVerified']);
+  await sw.evaluate(() => chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']));
+  const page = await open(`chrome-extension://${id}/popup/popup.html`);
+  await page.fill('#auth-email', 'reset@example.com');
+  await page.fill('#auth-password', 'password1');
+  await page.click('#auth-signup');
+  await page.click('#auth-logout');
+  await page.fill('#auth-email', 'reset@example.com');
+  await page.click('#auth-forgot');
+  await page.locator('#new-password').fill('password2');
+  await shot(page, 'reset');
+  await page.fill('#auth-code', codes[0]);
+  await page.click('#code-form .btn');
+  await page.click('#auth-delete');
+  await page.fill('#delete-password', 'password2');
+  await page.click('#delete-form .danger');
+  await page.getByText('Your account is deleted').waitFor();
+  assert.equal((await getStore('authToken')).authToken, undefined);
+  await page.close();
+  await setStore(before);
+});
+
+test('colour menu, and explaining a word in the chosen language', async () => {
+  await sw.evaluate(() => account({ step: 'login', email: 'reader@example.com', password: 'password1' }));
+  await sw.evaluate(() => chrome.storage.local.remove('showTip'));
+  await setStore({ userProfile: profile({ cognitive: { language: 'hi' } }) });
+  const page = await open();
+  await page.locator('#theme-btn').click();
+  await page.locator('[data-theme=cream]').click();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(251, 243, 224)');
+  assert.ok((await worstContrast(page)).ratio >= 7);
+  await shot(page, 'cream');
+  await page.keyboard.press('Escape');
+  prompts.length = 0;
+  await page.evaluate(() => { const n = document.getElementById('plain').firstChild, i = n.data.indexOf('budget'); getSelection().setBaseAndExtent(n, i, n, i + 6); });
+  await page.locator('#explain-btn').waitFor();
+  assert.equal(prompts.length, 0, 'selecting alone sends nothing');
+  await page.locator('#explain-btn').click();
+  await page.getByText('A plan for spending money.').waitFor();
+  assert.match(prompts[0], /Write in Hindi/);
+  await shot(page, 'explain');
+  await page.close();
+});
+
+test('one site can have its own settings', async () => {
+  await setStore({ userProfile: profile({ visual: { theme: 'dark' } }), siteSettings: { '127.0.0.1': profile({ visual: { fontScale: 2 } }) }, autoAdapt: true });
+  const page = await open(); await adapted(page);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.adaptai), 'on scale');
+  const settings = await open(`chrome-extension://${id}/profile/profile.html?site=127.0.0.1`);
+  assert.equal(await settings.locator('#font-scale').inputValue(), '2');
+  await settings.locator('#theme').selectOption('green');
+  await page.waitForFunction(() => document.documentElement.dataset.adaptai.includes('theme-green'));
+  assert.equal((await getStore('userProfile')).userProfile.visual.theme, 'dark', 'general settings stay');
+  await settings.goto(`chrome-extension://${id}/profile/profile.html`);
+  await settings.locator('#own-list button').click();
+  await page.waitForFunction(() => document.documentElement.dataset.adaptai.includes('theme-dark'));
+  await settings.close(); await page.close();
+});
+
+test('PDF reader shows the text as a page that every tool works on', async () => {
+  const maker = await ctx.newPage();
+  await maker.setContent(`<h1 style="font-size:34px">Library report</h1>${[0, 1, 2].map((n) => `<p style="font-size:14px">${para(n)} ${para(n)} ${para(n)}</p>`).join('')}`);
+  pdf = await maker.pdf({ format: 'A4' });
+  await maker.close();
+  await setStore({ userProfile: profile({ visual: { theme: 'cream', fontScale: 1.5 } }), siteSettings: {}, autoAdapt: true });
+  const page = await open(`chrome-extension://${id}/pdf/reader.html?src=${encodeURIComponent(`${base}doc.pdf`)}`);
+  await page.locator('#text h2').waitFor();
+  assert.equal(await page.textContent('#text h2'), 'Library report');
+  assert.deepEqual(await page.locator('#text p').allTextContents(), [0, 1, 2].map((n) => `${para(n)} ${para(n)} ${para(n)}`));
+  await page.locator('#adapt-btn', { hasText: 'Restore' }).waitFor();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#text p')).fontSize), '24px');
+  await shot(page, 'pdf');
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test('the app speaks Hindi and Tamil', async () => {
+  await setStore({ language: 'hi' });
+  const popup = await open(`chrome-extension://${id}/popup/popup.html`);
+  await popup.getByText('आपकी सेटिंग').waitFor();
+  assert.equal(await popup.textContent('.wordmark'), 'AdaptAI', 'the name is never translated');
+  await popup.setViewportSize({ width: 360, height: 700 }); await shot(popup, 'popup-hi');
+  await popup.close();
+  const page = await open();
+  await page.locator('#listen-btn', { hasText: 'सुनें' }).waitFor();
+  await setStore({ language: 'ta' }); // changes at once in open pages
+  await page.locator('#listen-btn', { hasText: 'கேட்க' }).waitFor();
+  const setup = await open(`chrome-extension://${id}/onboarding/onboarding.html`);
+  await setup.getByText('எந்த அளவு வசதியாக உள்ளது?').waitFor(); await shot(setup, 'setup-ta');
+  await setStore({ language: 'en' });
+  await setup.close(); await page.close();
 });
 
 test('tabs that were open before AdaptAI was installed or updated get a working copy', async () => {

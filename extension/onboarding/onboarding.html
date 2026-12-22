@@ -27,7 +27,8 @@
     .s2 { font-size: calc(20.8px / var(--size, 1)); }
     .s3 { font-size: calc(25.6px / var(--size, 1)); }
     legend { margin-bottom: 12px; padding: 0; font-weight: 700; font-size: 20px; }
-    .contrast-text { padding: 8px 12px; border-radius: 4px; background: #09090b; color: #f4f4f5; }
+    .swatch { padding: 8px 12px; border-radius: 4px; background: var(--t-bg); color: var(--t-text); }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
     .dyslexic-text { font-family: 'OpenDyslexic', sans-serif; }
     .area { position: relative; height: 240px; margin-top: 24px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); }
     #motor-target-btn { position: absolute; left: 45%; top: 45%; width: 32px; height: 32px; border: 2px solid var(--on-mark); border-radius: 50%; background: var(--mark); cursor: pointer; }
@@ -39,7 +40,7 @@
 </head>
 <body>
   <main>
-    <span class="wordmark">Adapt<span>AI</span></span>
+    <div class="top"><span class="wordmark" translate="no">Adapt<span>AI</span></span><select id="language" aria-label="Language"></select></div>
     <ol id="steps" aria-label="Setup steps">
       <li><span>Seeing</span></li><li><span>Reading</span></li><li><span>Clicking</span></li><li><span>Check</span></li><li><span>Ready</span></li>
     </ol>
@@ -56,8 +57,10 @@
         </fieldset>
         <fieldset>
           <legend>Which colours are clearer?</legend>
-          <label class="option"><input type="radio" name="contrast" value="page" checked><div><b>The website's own colours</b></div></label>
-          <label class="option"><input type="radio" name="contrast" value="high"><div><b>High contrast</b><span class="contrast-text">Light text on a near-black page</span></div></label>
+          <label class="option"><input type="radio" name="theme" value="page" checked><div><b>The website's own colours</b></div></label>
+          <label class="option"><input type="radio" name="theme" value="dark"><div><b>High contrast</b><span class="swatch" data-theme="dark">Light text on a near-black page</span></div></label>
+          <label class="option"><input type="radio" name="theme" value="cream"><div><b>Cream</b><span class="swatch" data-theme="cream">Dark text on warm paper</span></div></label>
+          <label class="option"><input type="radio" name="theme" value="blue"><div><b>Soft blue</b><span class="swatch" data-theme="blue">Dark text on a pale blue page</span></div></label>
         </fieldset>
         <div class="actions"><button type="button" class="btn btn-main" data-go="2">Next</button></div>
       </div>
@@ -67,7 +70,7 @@
         <p class="hint">Choose any that help, or none.</p>
         <fieldset aria-label="Reading help">
           <label class="option"><input type="checkbox" name="cognitive" value="dyslexic"><div><b>OpenDyslexic letters</b><span class="dyslexic-text">Letters with heavier bottoms, so they are harder to flip.</span></div></label>
-          <label class="option"><input type="checkbox" name="cognitive" value="spacing"><div><b>More space between lines</b><span style="line-height: 2">Lines sit further apart,<br>so it is easier to keep your place.</span></div></label>
+          <label class="option"><input type="checkbox" name="cognitive" value="spacing"><div><b>More space between lines</b><span style="line-height: 2">Lines sit further apart, so it is easier to keep your place.</span></div></label>
           <label class="option"><input type="checkbox" name="cognitive" value="simplified"><div><b>Plain language</b><span>An AI service rewrites difficult paragraphs when you ask it to. The text of that page is sent to the service. Needs an account.</span></div></label>
         </fieldset>
         <div class="actions"><button type="button" class="btn" data-go="1">Back</button><button type="button" class="btn btn-main" data-go="3">Next</button></div>
@@ -114,6 +117,7 @@
     </div>
   </main>
   <script src="../lib/core.js"></script>
+  <script src="../lib/strings.js"></script>
   <script src="../ui/shared.js"></script>
   <script src="onboarding.js"></script>
 </body>

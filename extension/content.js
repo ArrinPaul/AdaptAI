@@ -17,15 +17,20 @@ const mockGeminiResponse = {
 // -------------------------------------------------------------
 // SUB-TASK A2: DOM SCRAPER ENGINE
 // -------------------------------------------------------------
+// One list of target paragraphs, used by scrape, apply and restore so their indexes always agree.
+const MAX_PARAGRAPHS = 15;
+function getTargetParagraphs() {
+  return Array.from(document.querySelectorAll('p'))
+    .filter(el => {
+      if (el.closest('#adaptai-toolbar') || el.closest('#adaptai-widget-host') || el.closest('#adaptai-assistant-overlay')) return false;
+      return el.innerText.trim().length > 20;
+    })
+    .slice(0, MAX_PARAGRAPHS);
+}
+
 function scrapePageDOM() {
   try {
-    const pElements = Array.from(document.querySelectorAll('p'))
-      .filter(el => {
-        if (el.closest('#adaptai-toolbar') || el.closest('#adaptai-widget-host') || el.closest('#adaptai-assistant-overlay')) return false;
-        const text = el.innerText.trim();
-        return text.length > 20;
-      })
-      .slice(0, 15);
+    const pElements = getTargetParagraphs();
 
     const paragraphs = pElements.map(p => p.innerText.trim().replace(/\s+/g, ' '));
 
@@ -193,7 +198,7 @@ function mountShadowWidget() {
  */
 function handleReadAloud() {
   if (!('speechSynthesis' in window)) {
-    alert("Web Speech API is not supported in this browser.");
+    console.warn("[AdaptAI TTS] Web Speech API is not supported in this browser.");
     return;
   }
 
@@ -227,7 +232,7 @@ function handleReadAloud() {
 
   // Priority 3: Scraped DOM page headings & text
   if (!textToRead) {
-    textToRead = scrapePageDOM();
+    textToRead = getTargetParagraphs().map(p => p.innerText.trim()).join('. ');
   }
 
   if (!textToRead || textToRead.length === 0) {
@@ -264,7 +269,8 @@ function updateTtsBtnIcon(iconText) {
   const shadowHost = document.getElementById('adaptai-widget-host');
   if (!shadowHost || !shadowHost.shadowRoot) return;
   const ttsBtn = shadowHost.shadowRoot.getElementById('tts-btn');
-  if (ttsBtn) ttsBtn.innerText = iconText;
+  const label = ttsBtn && ttsBtn.querySelector('span');
+  if (label) label.textContent = iconText;
 }
 
 /**
@@ -330,9 +336,6 @@ function fallbackToggleTheme(root) {
 
 
 
-function handleVoiceCommand() {
-  toggleAiAssistant();
-}
 
 
 
@@ -379,7 +382,7 @@ function applyCssTransformations(cssUpdates) {
   // Synchronize data-adaptai-theme attribute based on background color or current state
   const bg = cssUpdates['--adapt-bg-color'];
   if (bg) {
-    const isLight = bg === '#ffffff' || bg.toLowerCase() === '#fff' || bg.toLowerCase() === 'white' || bg === '#f4f4f5';
+    const isLight = ['#ffffff', '#fff', '#f4f4f5'].includes(bg.toLowerCase());
     const theme = isLight ? 'light' : 'dark';
     root.setAttribute('data-adaptai-theme', theme);
     extensionThemeState = theme;
@@ -401,7 +404,7 @@ function applyMotorAssist(enable) {
 }
 
 // Store original paragraph text before AI simplification for full DOM restore capability
-let originalParagraphTexts = [];
+let originalParagraphs = []; // [{ el, html }]
 let isPageAdaptedState = false;
 
 /**
@@ -425,19 +428,10 @@ function restoreOriginalPageDOM() {
   // 3. Remove motor assistance
   applyMotorAssist(false);
 
-  // 4. Restore original paragraph texts
-  if (originalParagraphTexts.length > 0) {
-    const paragraphs = Array.from(document.querySelectorAll('p')).filter(p => {
-      if (p.closest('#adaptai-toolbar') || p.closest('#adaptai-widget-host') || p.closest('#adaptai-assistant-overlay')) return false;
-      return p.innerText.trim().length > 20;
-    });
-    paragraphs.forEach((p, idx) => {
-      if (originalParagraphTexts[idx] !== undefined) {
-        p.innerText = originalParagraphTexts[idx];
-      }
-    });
-    originalParagraphTexts = [];
-  }
+  // 4. Restore original paragraphs (saved element + original HTML, so links and formatting come back)
+  originalParagraphs.forEach(({ el, html }) => { el.innerHTML = html; });
+  originalParagraphs = [];
+  activeSimplifiedText = [];
 
   isPageAdaptedState = false;
   console.log("[AdaptAI] Restored page back to original DOM state.");
@@ -449,22 +443,16 @@ function restoreOriginalPageDOM() {
 function applyTextSimplification(simplifiedTextArray) {
   if (!Array.isArray(simplifiedTextArray) || simplifiedTextArray.length === 0) return;
   
-  const paragraphs = Array.from(document.querySelectorAll('p')).filter(p => {
-    if (p.closest('#adaptai-toolbar') || p.closest('#adaptai-widget-host') || p.closest('#adaptai-assistant-overlay')) return false;
-    return p.innerText.trim().length > 20;
-  });
-
-  // Cache original paragraph text first time
-  if (originalParagraphTexts.length === 0) {
-    originalParagraphTexts = paragraphs.map(p => p.innerText);
-  }
+  const paragraphs = getTargetParagraphs();
 
   // Store active simplified text for Web Speech TTS engine
   activeSimplifiedText = simplifiedTextArray;
 
   paragraphs.forEach((p, idx) => {
-    if (simplifiedTextArray[idx] && typeof simplifiedTextArray[idx] === 'string' && simplifiedTextArray[idx].trim().length > 0) {
-      p.innerText = simplifiedTextArray[idx];
+    // Skip paragraphs with links or markup: replacing their text would delete the links.
+    if (p.children.length === 0 && simplifiedTextArray[idx] && typeof simplifiedTextArray[idx] === 'string' && simplifiedTextArray[idx].trim().length > 0) {
+      originalParagraphs.push({ el: p, html: p.innerHTML });
+      p.textContent = simplifiedTextArray[idx];
       p.style.transition = 'all 0.3s ease';
     }
   });
@@ -480,7 +468,7 @@ function runFullTransformation(payload) {
     return;
   }
 
-  console.log("[AdaptAI] Applying full persona transformation payload:", payload);
+  console.log("[AdaptAI] Applying full persona transformation payload.");
 
   // 1. Apply CSS variable overrides
   if (payload.cssUpdates) {
@@ -500,11 +488,6 @@ function runFullTransformation(payload) {
   // 4. Swap paragraph inner text
   if (payload.simplifiedText) {
     applyTextSimplification(payload.simplifiedText);
-  }
-
-  // 5. Execute voice intent if returned
-  if (payload.voiceIntent) {
-    executeVoiceIntent(payload.voiceIntent);
   }
 
   isPageAdaptedState = true;
@@ -614,7 +597,7 @@ function toggleAiAssistant() {
     if (selectedText.length > 0) {
       if (contextIndicator) {
         contextIndicator.style.display = 'block';
-        contextIndicator.innerText = `📌 Context: "${selectedText.slice(0, 40)}..."`;
+        contextIndicator.innerText = `📌 Context: "${selectedText.slice(0, 40)}${selectedText.length > 40 ? '...' : ''}"`;
       }
       window.__adaptAiSelectedText = selectedText;
     } else {
@@ -739,7 +722,6 @@ if (document.readyState === 'loading') {
 } else {
   injectFloatingToolbar();
 }
-window.addEventListener('load', injectFloatingToolbar);
 
 
 

@@ -1,0 +1,24 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      # The extension folder holds no keys, so it is safe to zip as is.
+      - run: cd extension && zip -r ../adaptai-extension.zip . -x "*.DS_Store"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: adaptai-extension.zip

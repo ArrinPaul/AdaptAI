@@ -642,26 +642,26 @@ function submitAssistantQuery(userQuery) {
 
   historyEl.scrollTop = historyEl.scrollHeight;
 
-  // Send request to background pipeline
-  const pageText = scrapePageDOM();
-  const selectedText = window.__adaptAiSelectedText || '';
-
+  // Ask the background worker for a plain-text answer (no page restyle).
+  const pageText = getTargetParagraphs().map(p => p.innerText.trim()).join('\n');
   chrome.runtime.sendMessage({
-    action: "process_with_ai",
-    pageText: `User Query: ${userQuery}\nSelected Context: ${selectedText}\nPage Text: ${pageText}`
-  });
-
-  // Listen for single-shot response
-  const responseHandler = (request) => {
-    if (request.action === 'apply_transformations') {
-      thinkingEl.className = 'chat-msg ai-msg';
-      const summaryText = request.data?.simplifiedText?.[0] || "I have analyzed the page content and applied visual typography adaptations.";
-      thinkingEl.innerText = `⚡ ${summaryText}`;
-      historyEl.scrollTop = historyEl.scrollHeight;
-      chrome.runtime.onMessage.removeListener(responseHandler);
+    action: "assistant_query",
+    question: userQuery,
+    selectedText: window.__adaptAiSelectedText || '',
+    pageText
+  }, (response) => {
+    thinkingEl.className = 'chat-msg ai-msg';
+    if (chrome.runtime.lastError || !response) {
+      thinkingEl.innerText = 'Sorry, I could not reach the assistant. Please try again.';
+    } else if (response.status === 'rate_limited') {
+      thinkingEl.innerText = 'Please wait a moment before asking again.';
+    } else if (response.status === 'success') {
+      thinkingEl.innerText = response.text;
+    } else {
+      thinkingEl.innerText = 'Sorry, I could not answer that. Check your API keys and try again.';
     }
-  };
-  chrome.runtime.onMessage.addListener(responseHandler);
+    historyEl.scrollTop = historyEl.scrollHeight;
+  });
 }
 
 // Global Keyboard Shortcut Listener for Chrome & Safari (Ctrl+Shift+U / Ctrl+Shift+Y / Esc)

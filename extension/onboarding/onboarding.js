@@ -78,10 +78,37 @@ form.addEventListener('change', (e) => {
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (currentStep() !== 4) { location.hash = currentStep() + 1; return; } // Enter in an earlier step
-  await chrome.storage.local.set({ userProfile: readProfile(), autoAdapt: readAnswers().auto, extensionEnabled: true, showTip: true });
+  if (!$('accept').checked) {
+    $('accept-msg').textContent = t('Tick the box to accept the terms and policies, then save');
+    $('accept').focus();
+    return;
+  }
+  await chrome.storage.local.set({ termsAccepted: { version: TERMS_VERSION, date: new Date().toISOString() }, userProfile: readProfile(), autoAdapt: readAnswers().auto, extensionEnabled: true, showTip: true });
   sessionStorage.removeItem('setup');
   location.hash = 5;
 });
+
+// ---- Terms and policies ----
+const { TERMS_VERSION } = self.AdaptCore;
+$('accept').addEventListener('change', () => { $('accept-msg').textContent = ''; });
+function showPolicy(name) {
+  const text = $('policy-text');
+  text.innerHTML = self.AdaptPolicies[name]; // our own text, bundled with the extension
+  text.querySelectorAll('a[href^="http"]').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+  const title = text.querySelector('h1');
+  title.id = 'policy-title';
+  title.tabIndex = -1;
+  if (!$('policy').open) $('policy').showModal();
+  text.scrollTop = 0;
+  title.focus();
+}
+document.querySelectorAll('[data-policy]').forEach((b) => b.addEventListener('click', () => showPolicy(b.dataset.policy)));
+$('policy').addEventListener('click', (e) => {
+  if (e.target === $('policy')) $('policy').close(); // the dimmed area
+  const name = e.target.closest('a')?.getAttribute('href');
+  if (Object.hasOwn(self.AdaptPolicies, name)) { e.preventDefault(); showPolicy(name); } // from one policy to another
+});
+$('policy-close').addEventListener('click', () => $('policy').close());
 
 // ---- Click test: three hits, timed, counting misses ----
 let clicks, misses, startedAt;
@@ -126,9 +153,10 @@ async function showReady() {
 document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
 window.addEventListener('hashchange', showStep);
 
-Promise.all([chrome.storage.local.get(['userProfile', 'autoAdapt']), loadLanguage()]).then(([stored]) => {
+Promise.all([chrome.storage.local.get(['userProfile', 'autoAdapt', 'termsAccepted']), loadLanguage()]).then(([stored]) => {
   showLanguages($('language'));
   saved = stored;
+  $('accept').checked = stored.termsAccepted?.version === TERMS_VERSION; // new terms ask again
   const draft = sessionStorage.getItem('setup');
   if (draft) fillAnswers(JSON.parse(draft));
   else if (stored.userProfile) fillAnswers(answersFrom(stored));

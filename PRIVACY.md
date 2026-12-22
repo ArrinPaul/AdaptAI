@@ -10,10 +10,11 @@ AdaptAI is a browser extension that makes web pages easier to read. It is run by
 - Text from a page is sent only when you press a button for an AI feature, and only after you agree.
 - We do not store page text, questions or answers. We do not store your email address in readable form.
 - No ads, no tracking, no selling of data.
+- Do not use AI features on email, banking, health or other private pages.
 
 ## What stays on your computer
 
-Your reading settings, your settings for single sites, your sign-in, your email address and your choice about AI are kept in the browser's storage for AdaptAI. PDFs are read on your computer and are not uploaded.
+Your reading settings, your settings for single sites, your sign-in, your email address, your choice about AI and the date you accepted the terms are kept in the browser's storage for AdaptAI. PDFs are read on your computer and are not uploaded.
 
 ## What is sent, and when
 
@@ -24,11 +25,13 @@ Your reading settings, your settings for single sites, your sign-in, your email 
 | Ask a question | Your question, any text you selected, and the text of the page | To answer it |
 | Create an account, sign in, reset a password, download your data or delete your account | Your email address and password | To run your account |
 
-Each AI request goes to the AdaptAI server and then to one of the AI services below. The address and title of the page are not sent. AdaptAI does not send text from a page that shows a password or card field, but it cannot recognise every private page. Do not use AI features on email, banking, health or other private pages.
+Each AI request goes to the AdaptAI server and then to one of the AI services below. The address and title of the page are not sent. AdaptAI does not send text from a page that shows a password or card field, but it cannot recognise every private page.
+
+**Do not use AI features on email, banking, health or other private pages.**
 
 ## Your agreement
 
-The first time you use an AI feature, AdaptAI explains this and asks you to agree. If you do not, everything else still works. To take your agreement back, turn off **Allow AI features** in settings. It takes effect at once.
+**The first time you use an AI feature, AdaptAI explains this and asks you to agree.** If you do not, everything else still works. To take your agreement back, turn off **Allow AI features** in settings. It takes effect at once.
 
 ## Who else receives data
 
@@ -38,7 +41,7 @@ The first time you use an AI feature, AdaptAI explains this and asks you to agre
 | Groq | The same, when Gemini is not available | [Groq's data page](https://console.groq.com/docs/your-data) |
 | Resend | Your email address, to deliver a code | [Resend's privacy policy](https://resend.com/legal/privacy-policy) |
 
-They do not receive your name or account from us with an AI request. They may process data outside your country, including in the United States. We share data with nobody else, unless the law requires it.
+**They do not receive your name or account from us with an AI request.** They may process data outside your country, including in the United States. We share data with nobody else, unless the law requires it.
 
 ## What the server keeps
 
@@ -48,8 +51,8 @@ They do not receive your name or account from us with an AI request. They may pr
 | Password | Only as a salted hash | Until you delete your account |
 | Date you signed up, and the terms you accepted | As they are | Until you delete your account |
 | Number of AI requests each day | A count, without what you asked | 12 months |
-| Email codes | Scrambled | 15 minutes, then deleted within a day |
-| Accounts whose email was never confirmed | As above | 7 days |
+| Email codes | Only as a one-way code, like your email address | 15 minutes, then deleted within a day |
+| Accounts whose email was never confirmed | The same as other accounts | 7 days |
 
 Internet addresses are held in memory for up to half an hour to stop password guessing. They are not written down by AdaptAI. The company that hosts the server may keep its own technical logs.
 
@@ -61,25 +64,27 @@ Internet addresses are held in memory for up to half an hour to stop password gu
 - **Say no:** turn off AI features at any time.
 - **Complain:** contact us first if you can. You can also complain to your data protection authority. In India that is the Data Protection Board.
 
-## Age
+## Other things to know
+
+### Age
 
 Accounts and AI features are for people aged 18 or over. The AI services require it. We do not knowingly keep data about anyone younger, and will delete it if we learn of it. The other reading tools need no account and send nothing.
 
-## Security
+### Security
 
 Connections to the public server use https. The AI keys stay on the server. Access to it is limited to the maintainer. No system is perfectly safe: if a breach affects your data, we will tell you and the authorities as the law requires.
 
-## Browser permissions
+### Browser permissions
 
 AdaptAI can read and change every website, because its job is to change how pages look. It uses that access only for the features described here.
 
 The use of information received from Google APIs will adhere to the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/limited-use), including the Limited Use requirements.
 
-## Reading aloud
+### Reading aloud
 
 This uses the voices in your browser. Some voices, including several in Chrome, are processed online by the browser's maker.
 
-## Running your own server
+### Running your own server
 
 If you set your own server address, this policy covers the extension only. Whoever runs that server is responsible for it.
 

@@ -33,6 +33,7 @@
     .area { position: relative; height: 240px; margin-top: 24px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); }
     #motor-target-btn { position: absolute; left: 45%; top: 45%; width: 32px; height: 32px; border: 2px solid var(--on-mark); border-radius: 50%; background: var(--mark); cursor: pointer; }
     .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+    .read { display: flex; flex-wrap: wrap; gap: 8px; }
     #sample { margin-top: 24px; }
     #shortcuts, #account { margin-top: 12px; }
     @media (max-width: 520px) { #steps span { display: none; } #steps li { height: 4px; padding: 0; } }
@@ -94,6 +95,12 @@
           <label class="option"><input type="checkbox" name="targets" value="on"><div><b>Larger buttons</b><span id="targets-why">Buttons and links get more space around them.</span></div></label>
           <label class="option"><input type="checkbox" name="auto" value="on" checked><div><b>Adapt every site automatically</b><span>Pages look like this as soon as they open. You can turn it off for any site. Plain language still waits for you to ask.</span></div></label>
         </fieldset>
+        <fieldset>
+          <legend>Terms and policies</legend>
+          <div class="read"><button type="button" class="btn" data-policy="terms">Terms</button><button type="button" class="btn" data-policy="privacy">Privacy policy</button><button type="button" class="btn" data-policy="cookies">Cookies</button></div>
+          <label class="option"><input type="checkbox" id="accept" aria-describedby="accept-msg"><div><b>I have read and accept the terms, the privacy policy and the cookies page</b><span>They are in English. Sending text to an AI service is asked separately, the first time you use it.</span></div></label>
+          <p class="msg error" id="accept-msg" role="alert"></p>
+        </fieldset>
         <div class="actions"><button type="button" class="btn" data-go="3">Back</button><button class="btn btn-main" type="submit">Save</button></div>
       </div>
     </form>
@@ -116,9 +123,14 @@
       <p class="hint">Click the puzzle piece at the top right of the browser, then the pin next to AdaptAI.</p>
     </div>
   </main>
+  <dialog id="policy" aria-labelledby="policy-title">
+    <div class="bar"><button type="button" class="btn" id="policy-close">Close</button></div>
+    <div class="text" id="policy-text" lang="en"></div>
+  </dialog>
   <script src="../lib/core.js"></script>
   <script src="../lib/strings.js"></script>
   <script src="../ui/shared.js"></script>
+  <script src="policies.js"></script>
   <script src="onboarding.js"></script>
 </body>
 </html>

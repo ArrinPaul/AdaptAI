@@ -3,38 +3,93 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cookies | AdaptAI</title>
+  <title>No cookies | AdaptAI</title>
   <link rel="canonical" href="https://arrinpaul.github.io/AdaptAI/cookies">
   <link rel="icon" href="extension/icons/32.png">
   <link rel="stylesheet" href="extension/ui/ui.css">
   <style>
-    .wrap { max-width: 760px; margin: 0 auto; padding: 0 24px 80px; }
-    nav, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; min-height: 80px; }
-    nav .wordmark { margin-right: auto; }
-    footer { margin-top: 56px; border-top: 1px solid var(--line); }
-    h1 { margin: 40px 0 16px; font-size: 40px; }
-    h2 { margin: 48px 0 12px; font-size: 26px; }
-    main { font-size: 18px; line-height: 1.6; }
-    main p, main ul, .table { margin-bottom: 20px; }
-    main ul { padding-left: 24px; }
-    main li { margin-bottom: 8px; }
+    :root { --pad: clamp(20px, 3.4vw, 56px); --cols: minmax(0, 4fr) minmax(0, 8fr); }
+    body { font-size: 21px; line-height: 1.6; }
+    .top, .title { background: var(--mark); color: var(--on-mark); padding-inline: var(--pad); }
+    .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding-block: 24px; font-size: 18px; line-height: 1.5; }
+    .top a, .title a { color: inherit; }
+    .top a { text-decoration: none; }
+    .top a:hover, .top [aria-current] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+    .top .wordmark { margin-right: auto; font-size: 20px; text-decoration: none; }
+    .top .wordmark span { background: var(--on-mark); color: var(--mark); }
+    .top :focus-visible, .title :focus-visible { outline-color: var(--on-mark); }
+    /* The same eye chart as the home page: small line, large words, then what they mean */
+    .title { display: grid; padding-block: 56px 64px; }
+    .title h1 { order: 1; font-size: clamp(52px, 10.4vw, 156px); line-height: .96; letter-spacing: -.01em; margin: 12px 0 32px -.03em; }
+    .title p:last-child { order: 2; font-size: clamp(20px, 1.8vw, 26px); line-height: 1.5; max-width: 38em; }
+    .title p:not(:last-child) { font-size: 20px; }
+    .toc { display: grid; grid-template-columns: var(--cols); gap: 16px 72px; padding: 40px var(--pad); }
+    .toc div { columns: 2; column-gap: 40px; }
+    .toc a { display: block; padding: 10px 0; line-height: 1.4; color: var(--ink); text-underline-offset: 4px; break-inside: avoid; }
+    .toc b { padding-top: 10px; line-height: 1.4; }
+    .toc a:hover { background: var(--mark); color: var(--on-mark); }
+    .body { padding: 8px var(--pad) 72px; }
+    .toc + .body { padding-top: 0; }
+    .title + .body section:first-child { border-top: 0; }
+    section { display: grid; grid-template-columns: var(--cols); gap: 0 72px; padding: 40px 0 48px; border-top: 2px solid var(--ink); }
+    section h2 { font-size: 34px; letter-spacing: -.01em; scroll-margin-top: 32px; }
+    section :is(p, ul, .table) { max-width: 42em; margin-bottom: 20px; }
+    section div > :last-child { margin-bottom: 0; }
+    section ul { padding-left: 24px; }
+    section li { margin-bottom: 8px; }
+    section h3 { margin: 32px 0 8px; font-size: 24px; }
+    section h3:first-child { margin-top: 0; }
+    /* The first table column is as wide as the heading column, so everything after it lines up with the text */
+    .wide { display: block; }
+    .wide table { table-layout: fixed; }
+    .wide th:first-child { width: calc(100% / 3); }
+    @media (min-width: 861px) { .wide :is(th, td):nth-child(2) { padding-left: 48px; } }
+    .wide .table { max-width: none; margin: 24px 0 36px; }
+    .wide :is(p, ul) { margin-left: calc(100% / 3 + 48px); }
+    .key strong:first-child { padding: .1em 0; background: var(--mark); color: var(--on-mark); }
+    .short { display: grid; grid-template-columns: var(--cols); gap: 24px 72px; padding: 64px var(--pad); background: var(--surface); border-bottom: 1px solid var(--line); }
+    .short h2 { font-size: clamp(32px, 3.3vw, 48px); line-height: 1.08; letter-spacing: -.02em; }
+    .short ul { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; max-width: 34em; font-size: clamp(21px, 1.8vw, 26px); line-height: 1.45; }
+    .short li + li { padding-top: 16px; border-top: 1px solid var(--line); }
     .table { overflow-x: auto; }
-    table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 17px; }
-    th, td { padding: 12px 16px 12px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+    table { width: 100%; border-collapse: collapse; font-size: 21px; line-height: 1.45; }
+    th, td { padding: 14px 32px 14px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+    footer { display: flex; flex-wrap: wrap; gap: 12px 28px; padding: 36px var(--pad); border-top: 1px solid var(--line); font-size: 18px; }
+    footer span { margin-right: auto; }
+    footer a { color: inherit; }
+    @media (max-width: 860px) {
+      .title { padding-block: 32px 40px; }
+      section, .short, .toc { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-block: 32px; }
+      .toc div { columns: 1; }
+      .toc a { padding: 10px 0; }
+      section h2 { font-size: 28px; }
+      .wide :is(p, ul) { margin-left: 0; }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <nav aria-label="Main"><a class="wordmark" href="./">Adapt<span>AI</span></a><a href="https://github.com/ArrinPaul/AdaptAI">GitHub</a></nav>
-    <main>
-      <h1>Cookies</h1>
+  <header class="top"><a class="wordmark" href="./">Adapt<span>AI</span></a><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="cookies" aria-current="page">Cookies</a></header>
+  <main>
+    <div class="title">
+      <h1>No cookies</h1>
       <p>Last updated 22 December 2026.</p>
-      <p><strong>This website sets no cookies.</strong> It has no analytics, ads or embedded content from other companies, and it stores nothing in your browser. That is why there is no cookie banner: there is nothing to agree to.</p>
-      <p><strong>The AdaptAI extension uses no cookies either.</strong> It keeps your reading settings and sign-in in the browser's own storage for extensions, because it cannot work without them. Remove the extension to delete them. The <a href="privacy">privacy policy</a> lists what is kept.</p>
-      <p>The site is hosted by GitHub Pages. GitHub may record visitors' internet addresses for security, as <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">its privacy statement</a> explains.</p>
-      <p>If we ever add something that needs your agreement, such as analytics, it will stay off until you say yes, and saying no will be as easy.</p>
-    </main>
-    <footer><a href="privacy">Privacy</a><a href="terms">Terms</a><a href="cookies">Cookies</a></footer>
-  </div>
+      <p>This website sets no cookies. It has no analytics, ads or embedded content from other companies, and it stores nothing in your browser. That is why there is no cookie banner: <strong>there is nothing to agree to.</strong></p>
+    </div>
+    <div class="body">
+    <section>
+      <h2 id="the-extension">The extension</h2>
+      <div><p><strong>The AdaptAI extension uses no cookies either.</strong> It keeps your sign-in and reading settings in the browser’s own storage for extensions, because it cannot work without that. Remove the extension to delete your sign-in and settings. The <a href="privacy">privacy policy</a> lists what is kept.</p></div>
+    </section>
+    <section>
+      <h2 id="who-hosts-this-site">Who hosts this site</h2>
+      <div><p>The site is hosted by GitHub Pages. GitHub may record visitors’ internet addresses for security, as <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">its privacy statement</a> explains.</p></div>
+    </section>
+    <section>
+      <h2 id="if-this-changes">If this changes</h2>
+      <div><p>If we ever add something that needs your agreement, such as analytics, it will stay off until you say yes, and saying no will be as easy.</p></div>
+    </section>
+    </div>
+  </main>
+  <footer><span>AdaptAI, under the MIT licence</span><a href="./">Home</a><a href="https://github.com/ArrinPaul/AdaptAI">GitHub</a></footer>
 </body>
 </html>

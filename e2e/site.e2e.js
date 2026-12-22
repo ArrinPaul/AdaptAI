@@ -39,7 +39,7 @@ test('policies open as pop-ups with their own address, and close in every usual 
   const dialog = page.locator('#policy');
   const link = (name) => page.locator('footer').getByRole('link', { name });
   const closed = async () => { await dialog.waitFor({ state: 'hidden' }); await page.waitForURL(base); };
-  for (const [name, slug, title] of [['Privacy', 'privacy', 'Privacy policy'], ['Terms', 'terms', 'Terms of use'], ['Cookies', 'cookies', 'Cookies']]) {
+  for (const [name, slug, title] of [['Privacy', 'privacy', 'Privacy policy'], ['Terms', 'terms', 'Terms of use'], ['Cookies', 'cookies', 'No cookies']]) {
     await link(name).click();
     await dialog.getByRole('heading', { level: 1, name: title }).waitFor();
     await page.waitForURL(base + slug);

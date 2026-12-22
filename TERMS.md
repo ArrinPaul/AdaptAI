@@ -2,17 +2,24 @@
 
 Last updated 22 December 2026.
 
-These terms apply to AdaptAI accounts and AI features. The extension's code is free to use under the [MIT licence](https://github.com/ArrinPaul/AdaptAI/blob/main/LICENSE).
+These terms apply to AdaptAI, its accounts and its AI features. The extension's code is free to use under the [MIT licence](https://github.com/ArrinPaul/AdaptAI/blob/main/LICENSE).
+
+## The short version
+
+- AdaptAI is free. You need an account only for AI features, and you must be 18 or older to have one.
+- AI can be wrong. Check the original, and never use it for medical, legal, financial or safety decisions.
+- We do not claim any rights over the pages you read.
+- You can delete your account at any time.
 
 ## Who can have an account
 
-You must be 18 or older. Keep your password to yourself, and use a real email address so you can reset it.
+**You must be 18 or older.** Keep your password to yourself, and use a real email address so you can reset it.
 
 ## What AI features are, and are not
 
 AI rewrites and answers can be wrong or leave things out. Check the original, which is always there under **Restore**, before you rely on it.
 
-Do not use AdaptAI's AI features for medical, legal, financial or safety decisions, or in medical practice. AdaptAI is a reading aid. It is not a medical device and does not diagnose or treat anything.
+**Do not use AdaptAI's AI features for medical, legal, financial or safety decisions, or in medical practice.** AdaptAI is a reading aid. It is not a medical device and does not diagnose or treat anything.
 
 ## Fair use
 

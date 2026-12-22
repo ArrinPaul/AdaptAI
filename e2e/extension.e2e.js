@@ -116,7 +116,7 @@ test('shortcuts: the browser accepted both, and pages that cannot change say so'
 });
 
 test('setup: answers survive a reload, are saved, and running it again keeps them', async () => {
-  await sw.evaluate(() => chrome.storage.local.remove(['userProfile', 'autoAdapt']));
+  await sw.evaluate(() => chrome.storage.local.remove(['userProfile', 'autoAdapt', 'termsAccepted']));
   const page = await open(`chrome-extension://${id}/onboarding/onboarding.html`);
   const next = () => page.locator('.step:not([hidden]) .btn-main').click();
   await shot(page, 'setup-1');
@@ -138,12 +138,33 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   assert.equal(await page.locator('[name=targets]').isChecked(), true, 'slow clicks suggest larger buttons');
   await page.goBack(); assert.equal(await page.locator('#step-3').isVisible(), true, 'the browser Back button works');
   await page.goForward();
+  // Nothing is accepted for the reader, and nothing is saved until they accept.
+  assert.equal(await page.locator('#accept').isChecked(), false);
+  await next();
+  await page.getByText('Tick the box to accept the terms and policies, then save').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'accept');
+  assert.equal((await getStore('userProfile')).userProfile, undefined);
+  const policy = page.locator('#policy');
+  for (const [name, title] of [['Terms', 'Terms of use'], ['Privacy policy', 'Privacy policy'], ['Cookies', 'No cookies']]) {
+    await page.locator('.read').getByRole('button', { name }).click();
+    await policy.getByRole('heading', { level: 1, name: title }).waitFor();
+    const box = await policy.boundingBox(), view = page.viewportSize() || await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= view.width && box.y + box.height <= view.height, `${name} fits: ${JSON.stringify(box)}`);
+    if (name === 'Terms') await shot(page, 'setup-policy');
+    if (name === 'Cookies') { await policy.getByRole('link', { name: 'privacy policy' }).click(); await policy.getByRole('heading', { level: 1, name: 'Privacy policy' }).waitFor(); }
+    if (name === 'Terms') await page.keyboard.press('Escape'); else await policy.getByRole('button', { name: 'Close' }).click();
+    await policy.waitFor({ state: 'hidden' });
+  }
+  assert.equal(await page.locator('#accept').isChecked(), false, 'reading is not accepting');
+  await page.locator('#accept').check();
   await next();
   await page.locator('#step-5').waitFor();
   await page.locator('#account #auth-signup').waitFor(); // offered because plain language was chosen
   await page.getByText('Alt+A').waitFor();
   await shot(page, 'setup-5');
-  const s = await getStore(['userProfile', 'autoAdapt']);
+  const s = await getStore(['userProfile', 'autoAdapt', 'termsAccepted']);
+  assert.match(s.termsAccepted.version, /^\d{4}-\d\d-\d\d$/);
+  assert.ok(Date.now() - new Date(s.termsAccepted.date) < 60000);
   assert.deepEqual([s.userProfile.visual.fontScale, s.userProfile.cognitive.simplifyText, s.userProfile.motor.targetExpansion, s.autoAdapt], [1.6, true, true, true]);
 
   const first = await open();
@@ -162,6 +183,7 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   await page.goto(`chrome-extension://${id}/onboarding/onboarding.html`);
   assert.equal(await page.locator('[value="1.6"]').isChecked(), true);
   await page.goto(`chrome-extension://${id}/onboarding/onboarding.html#4`); await page.reload();
+  assert.equal(await page.locator('#accept').isChecked(), true, 'the same terms are accepted once');
   await next(); await page.locator('#step-5').waitFor();
   assert.equal((await getStore('userProfile')).userProfile.visual.fontScale, 2, 'fine-tuned size is kept');
   await page.close();

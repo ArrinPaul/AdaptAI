@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AdaptAI, a browser extension that makes web pages easier to read</title>
   <meta name="description" content="Larger text, high contrast, OpenDyslexic letters, bigger buttons and plain-language rewriting on the pages you already visit.">
+  <link rel="icon" href="extension/icons/32.png">
   <link rel="stylesheet" href="extension/ui/ui.css">
   <style>
     .wrap { max-width: 1160px; margin: 0 auto; padding: 0 32px; }
@@ -35,6 +36,7 @@
     .chat p:first-child { margin-top: 0; }
     .chat mark { background: var(--mark); color: var(--on-mark); padding: 2px 0; }
     .chat .you { width: fit-content; margin-left: auto; padding: 8px 16px; border-radius: 8px; background: var(--raised); }
+    .split img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
     dl { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0 64px; margin: 32px 0 0; font-size: 18px; }
     dt, dd { padding: 16px 0; border-top: 1px solid var(--line); margin: 0; }
     dt { font-weight: 700; }
@@ -54,8 +56,8 @@
 <body>
   <div class="wrap">
     <nav aria-label="Main">
-      <a class="wordmark" href="#top" id="top">Adapt<span>AI</span></a>
-      <div><a href="https://github.com/ArrinPaul/AdaptAI/blob/main/PRIVACY.md">Privacy</a><a href="https://github.com/ArrinPaul/AdaptAI">GitHub</a></div>
+      <a class="wordmark" href="index.html">Adapt<span>AI</span></a>
+      <div><a href="privacy.html">Privacy</a><a href="https://github.com/ArrinPaul/AdaptAI">GitHub</a></div>
     </nav>
 
     <main>
@@ -72,7 +74,8 @@
           <div class="toggles" role="group" aria-label="Try the settings on the page below">
             <button aria-pressed="true" data-set="plain">Plain language</button>
             <button aria-pressed="true" data-set="large">Larger text</button>
-            <button aria-pressed="false" data-set="contrast">High contrast</button>
+            <button aria-pressed="false" data-set="cream">Cream page</button>
+            <button aria-pressed="false" data-set="dark">High contrast</button>
             <button aria-pressed="false" data-set="dyslexic">OpenDyslexic</button>
             <button aria-pressed="false" data-set="targets">Larger buttons</button>
           </div>
@@ -88,7 +91,6 @@
         <div>
           <h2>Ask about the page you are on</h2>
           <p>Select a sentence and press <kbd>Ctrl Shift U</kbd>, or <kbd>⌘ Shift U</kbd> on a Mac. You can ask for a summary, or what a word means here.</p>
-          <p>It can also read the page aloud, at the speed you choose.</p>
         </div>
         <div class="chat">
           <p>Collections in the affected wards will be <mark>suspended pending re-tendering</mark> of the contract.</p>
@@ -97,12 +99,27 @@
         </div>
       </section>
 
+      <section class="split">
+        <div>
+          <h2>Listen and follow along</h2>
+          <p>AdaptAI reads the page aloud and marks each word as it is spoken, so your eyes and ears stay together.</p>
+          <p>Focus hides menus and adverts, and dims everything except the paragraph you are on. PDFs work too.</p>
+        </div>
+        <img src="store/4-focus.png" width="1280" height="800" alt="An article in high contrast with one paragraph bright and the rest dimmed" loading="lazy">
+      </section>
+
+      <section>
+        <h2>In your language</h2>
+        <p class="lead">The app speaks English, हिन्दी and தமிழ். Plain language and answers can be written in 16 languages, including తెలుగు, ಕನ್ನಡ, മലയാളം, বাংলা, मराठी and اردو.</p>
+      </section>
+
       <section>
         <h2>What leaves your browser</h2>
         <dl>
           <dt>Text size, contrast, letters, spacing, buttons, reading aloud</dt><dd>Nothing is sent to AdaptAI. The changes happen on your computer.</dd>
           <dt>Plain language</dt><dd>When you ask for it, up to 15 paragraphs go to the AdaptAI server and on to Google Gemini or Groq. It is off unless you choose it.</dd>
           <dt>Asking a question</dt><dd>Your question, your selection and the page text take the same route.</dd>
+          <dt>Explaining a word</dt><dd>Only the word and its sentence, and only when you press Explain.</dd>
         </dl>
       </section>
     </main>
@@ -120,12 +137,15 @@
       const text = isOn('plain') ? TEXT.plain : TEXT.original;
       const p = document.getElementById('sample-text');
       if (p.textContent !== text) p.textContent = text;
-      for (const c of ['contrast', 'dyslexic', 'targets']) sample.classList.toggle(c, isOn(c));
+      sample.dataset.theme = isOn('dark') ? 'dark' : isOn('cream') ? 'cream' : 'page';
+      for (const c of ['dyslexic', 'targets']) sample.classList.toggle(c, isOn(c));
       sample.style.setProperty('--s', isOn('large') ? 1.4 : 1);
       sample.style.setProperty('--l', isOn('large') ? 1.6 : 1.4);
     }
     document.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => {
       b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
+      const other = { cream: 'dark', dark: 'cream' }[b.dataset.set]; // one colour choice at a time
+      if (other && isOn(b.dataset.set)) document.querySelector(`[data-set="${other}"]`).setAttribute('aria-pressed', 'false');
       render();
     }));
     render();

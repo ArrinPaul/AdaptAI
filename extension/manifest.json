@@ -3,7 +3,7 @@
   "name": "AdaptAI",
   "version": "1.4.0",
   "minimum_chrome_version": "120",
-  "description": "Makes web pages easier to read: larger text, high contrast, OpenDyslexic, bigger buttons and plain-language rewriting.",
+  "description": "Makes web pages and PDFs easier to read: larger text, calm colours, read aloud with word highlighting, and plain language.",
   "permissions": [
     "storage",
     "activeTab",
@@ -43,7 +43,11 @@
   ],
   "action": {
     "default_title": "AdaptAI",
-    "default_popup": "popup/popup.html"
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
   },
   "commands": {
     "trigger_adaptation": {
@@ -59,5 +63,11 @@
       },
       "description": "Open the reading assistant"
     }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
   }
 }

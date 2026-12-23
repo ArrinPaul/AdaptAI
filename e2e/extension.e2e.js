@@ -119,6 +119,36 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   await sw.evaluate(() => chrome.storage.local.remove(['userProfile', 'autoAdapt', 'termsAccepted']));
   const page = await open(`chrome-extension://${id}/onboarding/onboarding.html`);
   const next = () => page.locator('.step:not([hidden]) .btn-main').click();
+  // The terms pop up first. Nothing is ticked for the reader, and setup waits until they accept.
+  const welcome = page.locator('#welcome'), policy = page.locator('#policy');
+  await welcome.waitFor();
+  await shot(page, 'setup-welcome');
+  assert.equal(await page.locator('#accept').isChecked(), false);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Escape');
+  assert.equal(await welcome.isVisible(), true, 'Escape does not skip the terms');
+  await welcome.getByRole('button', { name: 'Continue' }).click();
+  await page.getByText('Tick the box to accept the terms and policies, then continue').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'accept');
+  assert.equal((await getStore('termsAccepted')).termsAccepted, undefined);
+  const inView = async (el, name) => {
+    const box = await el.boundingBox(), view = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= view.width && box.y + box.height <= view.height, `${name} fits: ${JSON.stringify(box)}`);
+  };
+  await inView(welcome, 'the terms pop-up');
+  for (const [name, title] of [['Terms', 'Terms of use'], ['Privacy policy', 'Privacy policy'], ['Cookies', 'No cookies']]) {
+    await welcome.getByRole('button', { name }).click();
+    await policy.getByRole('heading', { level: 1, name: title }).waitFor();
+    await inView(policy, name);
+    if (name === 'Terms') await shot(page, 'setup-policy');
+    if (name === 'Cookies') { await policy.getByRole('link', { name: 'privacy policy' }).click(); await policy.getByRole('heading', { level: 1, name: 'Privacy policy' }).waitFor(); }
+    if (name === 'Terms') await page.keyboard.press('Escape'); else await policy.getByRole('button', { name: 'Close' }).click();
+    await policy.waitFor({ state: 'hidden' });
+    assert.equal(await welcome.isVisible(), true, 'closing a policy goes back to the terms');
+  }
+  assert.equal(await page.locator('#accept').isChecked(), false, 'reading is not accepting');
+  await page.locator('#accept').check();
+  await welcome.getByRole('button', { name: 'Continue' }).click();
+  await welcome.waitFor({ state: 'hidden' });
   await shot(page, 'setup-1');
   await page.locator('label', { has: page.locator('[value="1.6"]') }).click();
   assert.equal(await page.evaluate(() => document.querySelector('.s1').getBoundingClientRect().height > 0 && getComputedStyle(document.body).zoom), '1.6', 'setup itself grows');
@@ -138,27 +168,9 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   assert.equal(await page.locator('[name=targets]').isChecked(), true, 'slow clicks suggest larger buttons');
   await page.goBack(); assert.equal(await page.locator('#step-3').isVisible(), true, 'the browser Back button works');
   await page.goForward();
-  // Nothing is accepted for the reader, and nothing is saved until they accept.
-  assert.equal(await page.locator('#accept').isChecked(), false);
-  await next();
-  await page.getByText('Tick the box to accept the terms and policies, then save').waitFor();
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'accept');
-  assert.equal((await getStore('userProfile')).userProfile, undefined);
-  const policy = page.locator('#policy');
-  for (const [name, title] of [['Terms', 'Terms of use'], ['Privacy policy', 'Privacy policy'], ['Cookies', 'No cookies']]) {
-    await page.locator('.read').getByRole('button', { name }).click();
-    await policy.getByRole('heading', { level: 1, name: title }).waitFor();
-    const box = await policy.boundingBox(), view = page.viewportSize() || await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= view.width && box.y + box.height <= view.height, `${name} fits: ${JSON.stringify(box)}`);
-    if (name === 'Terms') await shot(page, 'setup-policy');
-    if (name === 'Cookies') { await policy.getByRole('link', { name: 'privacy policy' }).click(); await policy.getByRole('heading', { level: 1, name: 'Privacy policy' }).waitFor(); }
-    if (name === 'Terms') await page.keyboard.press('Escape'); else await policy.getByRole('button', { name: 'Close' }).click();
-    await policy.waitFor({ state: 'hidden' });
-  }
-  assert.equal(await page.locator('#accept').isChecked(), false, 'reading is not accepting');
-  await page.locator('#accept').check();
   await next();
   await page.locator('#step-5').waitFor();
+  await page.getByText('Create your account').click();
   await page.locator('#account #auth-signup').waitFor(); // offered because plain language was chosen
   await page.getByText('Alt+A').waitFor();
   await shot(page, 'setup-5');
@@ -180,10 +192,24 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   await page.locator('#font-scale').fill('2');
   await page.getByText('Saved', { exact: true }).waitFor();
   await shot(page, 'settings');
+  const size = page.locator('.set', { has: page.locator('#font-scale') });
+  await size.getByRole('button', { name: 'Less' }).click();
+  await page.locator('#font-scale-out', { hasText: '1.9×' }).waitFor();
+  await size.getByRole('button', { name: 'More' }).click();
+  await size.getByRole('button', { name: 'More' }).click(); // already the largest: stays at 2
+  await page.locator('#font-scale-out', { hasText: '2×' }).waitFor();
+  assert.equal((await getStore('userProfile')).userProfile.visual.fontScale, 2);
+  await page.locator('#simplify').locator('xpath=ancestor::label').getByRole('link').click();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'ai-consent', 'the note leads to the switch it is about');
+  await page.getByRole('button', { name: 'Privacy policy' }).click();
+  await policy.getByRole('heading', { level: 1, name: 'Privacy policy' }).waitFor();
+  await inView(policy, 'the policy in settings');
+  await policy.getByRole('button', { name: 'Close' }).click();
   await page.goto(`chrome-extension://${id}/onboarding/onboarding.html`);
   assert.equal(await page.locator('[value="1.6"]').isChecked(), true);
   await page.goto(`chrome-extension://${id}/onboarding/onboarding.html#4`); await page.reload();
-  assert.equal(await page.locator('#accept').isChecked(), true, 'the same terms are accepted once');
+  await page.locator('#step-4').waitFor();
+  assert.equal(await welcome.isVisible(), false, 'the same terms are accepted once');
   await next(); await page.locator('#step-5').waitFor();
   assert.equal((await getStore('userProfile')).userProfile.visual.fontScale, 2, 'fine-tuned size is kept');
   await page.close();
@@ -220,6 +246,7 @@ test('popup: create an account through the real backend, sign out, sign in', asy
   const page = await open(`chrome-extension://${id}/popup/popup.html`);
   await page.setViewportSize({ width: 360, height: 600 });
   await shot(page, 'popup-out');
+  await page.evaluate(() => { document.getElementById('account-box').open = true; });
   await page.fill('#auth-email', 'reader@example.com');
   await page.fill('#auth-password', 'password1');
   await page.check('#auth-agree');
@@ -416,6 +443,7 @@ test('account: reset a forgotten password, then delete the account', async (t) =
   const before = await getStore(['authToken', 'authEmail', 'authVerified']);
   await sw.evaluate(() => chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']));
   const page = await open(`chrome-extension://${id}/popup/popup.html`);
+  await page.evaluate(() => { document.getElementById('account-box').open = true; });
   await page.fill('#auth-email', 'reset@example.com');
   await page.fill('#auth-password', 'password1');
   await page.check('#auth-agree');
@@ -493,7 +521,7 @@ test('PDF reader shows the text as a page that every tool works on', async () =>
 test('the app speaks Hindi and Tamil', async () => {
   await setStore({ language: 'hi' });
   const popup = await open(`chrome-extension://${id}/popup/popup.html`);
-  await popup.getByText('आपकी सेटिंग').waitFor();
+  await popup.getByRole('heading', { name: 'AdaptAI क्या बदलता है' }).waitFor();
   assert.equal(await popup.textContent('.wordmark'), 'AdaptAI', 'the name is never translated');
   await popup.setViewportSize({ width: 360, height: 700 }); await shot(popup, 'popup-hi');
   await popup.close();

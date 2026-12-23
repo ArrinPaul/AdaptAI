@@ -50,10 +50,20 @@ $('settings-form').addEventListener('change', async (e) => {
     const { siteSettings = {} } = await chrome.storage.local.get('siteSettings');
     await chrome.storage.local.set({ siteSettings: { ...siteSettings, [site]: read() } });
   } else await chrome.storage.local.set({ userProfile: read(), autoAdapt: $('auto-adapt').checked });
+  const top = document.activeElement.getBoundingClientRect().top;
   applyToPage(read()); // after a slider is let go, so it does not move while being dragged
   preview();
+  scrollBy(0, document.activeElement.getBoundingClientRect().top - top); // the page may have grown: keep the control where it was
   $('save-msg').textContent = t('Saved');
 });
+// Plus and minus, for hands that find a slider hard
+document.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => {
+  const slider = b.parentElement.querySelector('input');
+  if (b.dataset.step === '1') slider.stepUp(); else slider.stepDown();
+  slider.dispatchEvent(new Event('change', { bubbles: true }));
+}));
+// The "Allow AI features" link goes to that switch. For a single site it opens the general settings instead.
+document.querySelectorAll('.waits a').forEach((a) => a.addEventListener('click', (e) => { if (!site) { e.preventDefault(); $('ai-consent').focus(); } }));
 $('settings-form').addEventListener('submit', (e) => e.preventDefault());
 
 $('server-form').addEventListener('submit', async (e) => {

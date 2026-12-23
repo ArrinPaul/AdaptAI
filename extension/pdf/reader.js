@@ -39,6 +39,18 @@ async function read(data, name) {
   $('start').hidden = true;
   $('text').hidden = false;
   scrollTo(0, 0);
+  addTools();
+}
+
+// The same script that runs on websites. Added after the text, so it finds it. Until then this page shows the reader's settings itself.
+let added = false;
+function addTools() {
+  if (added) return;
+  added = true;
+  applyToPage({});
+  const script = document.createElement('script');
+  script.src = '../content.js';
+  document.body.append(script);
 }
 
 async function open(url) {
@@ -61,9 +73,6 @@ document.addEventListener('dragleave', () => document.body.classList.remove('ove
 document.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('over'); openFile(e.dataTransfer.files[0]); });
 
 await loadLanguage();
+applyToPage((await chrome.storage.local.get('userProfile')).userProfile);
 const src = new URLSearchParams(location.search).get('src');
 if (/^(https?|file):/i.test(src || '')) await open(src);
-// The same script that runs on websites. Added last, so it finds the text.
-const script = document.createElement('script');
-script.src = '../content.js';
-document.body.append(script);

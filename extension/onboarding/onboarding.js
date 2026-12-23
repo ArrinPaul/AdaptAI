@@ -78,37 +78,28 @@ form.addEventListener('change', (e) => {
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (currentStep() !== 4) { location.hash = currentStep() + 1; return; } // Enter in an earlier step
-  if (!$('accept').checked) {
-    $('accept-msg').textContent = t('Tick the box to accept the terms and policies, then save');
-    $('accept').focus();
-    return;
-  }
-  await chrome.storage.local.set({ termsAccepted: { version: TERMS_VERSION, date: new Date().toISOString() }, userProfile: readProfile(), autoAdapt: readAnswers().auto, extensionEnabled: true, showTip: true });
+  await chrome.storage.local.set({ userProfile: readProfile(), autoAdapt: readAnswers().auto, extensionEnabled: true, showTip: true });
   sessionStorage.removeItem('setup');
   location.hash = 5;
 });
 
-// ---- Terms and policies ----
+// ---- Terms and policies: a pop-up over setup until they are accepted ----
 const { TERMS_VERSION } = self.AdaptCore;
+let accepted = false;
 $('accept').addEventListener('change', () => { $('accept-msg').textContent = ''; });
-function showPolicy(name) {
-  const text = $('policy-text');
-  text.innerHTML = self.AdaptPolicies[name]; // our own text, bundled with the extension
-  text.querySelectorAll('a[href^="http"]').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
-  const title = text.querySelector('h1');
-  title.id = 'policy-title';
-  title.tabIndex = -1;
-  if (!$('policy').open) $('policy').showModal();
-  text.scrollTop = 0;
-  title.focus();
-}
-document.querySelectorAll('[data-policy]').forEach((b) => b.addEventListener('click', () => showPolicy(b.dataset.policy)));
-$('policy').addEventListener('click', (e) => {
-  if (e.target === $('policy')) $('policy').close(); // the dimmed area
-  const name = e.target.closest('a')?.getAttribute('href');
-  if (Object.hasOwn(self.AdaptPolicies, name)) { e.preventDefault(); showPolicy(name); } // from one policy to another
+$('welcome-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!$('accept').checked) {
+    $('accept-msg').textContent = t('Tick the box to accept the terms and policies, then continue');
+    $('accept').focus();
+    return;
+  }
+  await chrome.storage.local.set({ termsAccepted: { version: TERMS_VERSION, date: new Date().toISOString() } });
+  accepted = true;
+  $('welcome').close();
+  showStep();
 });
-$('policy-close').addEventListener('click', () => $('policy').close());
+$('welcome').addEventListener('close', () => { if (!accepted) $('welcome').showModal(); }); // closedby="none" ignores Escape. This is for browsers without it.
 
 // ---- Click test: three hits, timed, counting misses ----
 let clicks, misses, startedAt;
@@ -117,13 +108,16 @@ function startMotorTest() {
   misses = 0;
   startedAt = performance.now();
   $('motor-target-btn').disabled = false;
+  $('motor-count').textContent = '0 / 3';
   $('motor-next').textContent = t('Skip');
+  $('motor-next').classList.remove('btn-main');
   $('motor-hint').textContent = t('It moves after each click. If small targets are hard to hit, AdaptAI will suggest larger buttons.');
 }
 $('motor-area').addEventListener('click', (e) => {
   if (clicks >= 3) return;
   if (e.target !== $('motor-target-btn')) { misses++; return; }
   clicks++;
+  $('motor-count').textContent = `${clicks} / 3`;
   if (clicks < 3) {
     e.target.style.left = `${10 + Math.random() * 75}%`;
     e.target.style.top = `${10 + Math.random() * 70}%`;
@@ -137,6 +131,7 @@ $('motor-area').addEventListener('click', (e) => {
   $('motor-hint').textContent = t('Done');
   e.target.disabled = true;
   $('motor-next').textContent = t('Next');
+  $('motor-next').classList.add('btn-main');
   $('motor-next').focus();
 });
 
@@ -145,7 +140,7 @@ async function showReady() {
   const { userProfile, autoAdapt } = await chrome.storage.local.get(['userProfile', 'autoAdapt']);
   if (!userProfile) { location.hash = 1; return; } // opened directly, before finishing
   $('ready-hint').textContent = autoAdapt !== false
-    ? t('Your settings now apply to every site you open. The toolbar in the corner of each page can restore it.')
+    ? t('Your settings now apply to every site you open. To see a page as it was, press Restore in its corner.')
     : t('Press Adapt in the corner of any page to use your settings.');
   $('account-block').hidden = !self.AdaptCore.normalizeProfile(userProfile).cognitive.simplifyText;
 }
@@ -155,8 +150,8 @@ window.addEventListener('hashchange', showStep);
 
 Promise.all([chrome.storage.local.get(['userProfile', 'autoAdapt', 'termsAccepted']), loadLanguage()]).then(([stored]) => {
   showLanguages($('language'));
+  showLanguages($('welcome-language'));
   saved = stored;
-  $('accept').checked = stored.termsAccepted?.version === TERMS_VERSION; // new terms ask again
   const draft = sessionStorage.getItem('setup');
   if (draft) fillAnswers(JSON.parse(draft));
   else if (stored.userProfile) fillAnswers(answersFrom(stored));
@@ -164,4 +159,5 @@ Promise.all([chrome.storage.local.get(['userProfile', 'autoAdapt', 'termsAccepte
   showAccount($('account'));
   showShortcuts($('shortcuts'));
   showStep();
+  if (stored.termsAccepted?.version !== TERMS_VERSION) $('welcome').showModal(); // new terms ask again
 });

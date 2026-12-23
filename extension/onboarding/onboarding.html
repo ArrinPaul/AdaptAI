@@ -6,50 +6,92 @@
   <title>Set up AdaptAI</title>
   <link rel="stylesheet" href="../ui/ui.css">
   <style>
-    main { max-width: 640px; margin: 0 auto; padding: 48px 24px; }
-    #steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 40px 0 32px; padding: 0; list-style: none; font-size: 15px; color: var(--ink-2); }
-    #steps li { padding-top: 8px; border-top: 4px solid var(--line); }
-    #steps .done { border-color: var(--ink-2); }
-    #steps [aria-current] { border-color: var(--mark); color: var(--ink); font-weight: 700; box-shadow: 0 -1px 0 var(--edge); }
-    h1 { font-size: 32px; }
-    h1:focus { outline: none; }
-    h2 { margin-top: 32px; font-size: 20px; }
+    body { font-size: 18px; }
+    .lang { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+    .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding-block: 20px; }
+    #steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 18px; }
+    #steps li { padding-top: 8px; border-top: 6px solid color-mix(in srgb, currentColor 24%, transparent); }
+    #steps :is(.done, [aria-current]) { border-color: currentColor; }
+    #steps [aria-current] { font-weight: 700; }
+    .head { padding-block: 36px 40px; }
+    .head h1:focus { outline: none; }
+    .head .hint { margin-top: 12px; font-size: 20px; max-width: 34em; }
     .hint { margin-top: 8px; color: var(--ink-2); }
-    fieldset { display: grid; gap: 12px; margin-top: 24px; padding: 0; border: 0; min-width: 0; }
-    .option { display: flex; gap: 16px; align-items: flex-start; padding: 16px 20px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
-    .option:hover { border-color: var(--ink); }
-    .option input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); }
-    .option:has(:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-    .option:has(:checked) b { background: var(--mark); color: var(--on-mark); box-shadow: 0 0 0 3px var(--mark); border-radius: 1px; }
-    .option span { display: block; margin-top: 4px; }
+    .body { padding-block: 40px 64px; }
+    /* Side by side when there is room at the reader's size, otherwise one under the other */
+    .duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 40px 56px; align-items: start; }
+    h2 { font-size: 24px; }
+    h2:not(:first-child) { margin-top: 36px; }
+    fieldset { display: grid; gap: 12px; padding: 0; border: 0; min-width: 0; }
+    legend { margin-bottom: 16px; padding: 0; font-weight: 700; font-size: 24px; line-height: 1.25; }
+    .option { display: flex; gap: 16px; align-items: flex-start; padding: 16px 20px; border: 2px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
+    .option:not(.paint):hover { background: var(--raised); }
+    .option:has(:checked) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+    .option input { flex: none; width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--ink); }
+    .option span { display: block; margin-top: 4px; max-width: 34em; }
+    .option:has(:checked) > div > b { background: var(--mark); color: var(--on-mark); box-shadow: 0 0 0 3px var(--mark); border-radius: 1px; }
     /* Samples show their real size, whatever size the page is now. */
     .s1 { font-size: calc(16px / var(--size, 1)); }
     .s2 { font-size: calc(20.8px / var(--size, 1)); }
     .s3 { font-size: calc(25.6px / var(--size, 1)); }
-    legend { margin-bottom: 12px; padding: 0; font-weight: 700; font-size: 20px; }
-    .swatch { padding: 8px 12px; border-radius: 4px; background: var(--t-bg); color: var(--t-text); }
-    .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    /* Each colour choice is painted in its own colours */
+    #step-2 fieldset { max-width: 780px; }
+    .paint { background: var(--t-bg); color: var(--t-text); }
+    .paint input { accent-color: var(--t-link); }
+    .option .loose { max-width: 17em; line-height: 2; }
     .dyslexic-text { font-family: 'OpenDyslexic', sans-serif; }
-    .area { position: relative; height: 240px; margin-top: 24px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); }
+    .area { position: relative; height: 320px; border: 2px solid var(--edge); border-radius: 12px; background: var(--surface); }
     #motor-target-btn { position: absolute; left: 45%; top: 45%; width: 32px; height: 32px; border: 2px solid var(--on-mark); border-radius: 50%; background: var(--mark); cursor: pointer; }
-    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
-    .read { display: flex; flex-wrap: wrap; gap: 8px; }
-    #sample { margin-top: 24px; }
-    #shortcuts, #account { margin-top: 12px; }
-    @media (max-width: 520px) { #steps span { display: none; } #steps li { height: 4px; padding: 0; } }
+    #motor-count { position: absolute; left: 20px; top: 14px; font-size: 28px; font-variant-numeric: tabular-nums; pointer-events: none; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 36px; }
+    .actions .btn { min-height: 56px; padding: 0 28px; }
+    #sample { margin-top: 16px; padding: 32px; border: 2px solid var(--ink); font-size: 18px; }
+    #account, #shortcuts { margin-top: 16px; }
+    summary { list-style: none; }
+    summary::-webkit-details-marker { display: none; }
+    #account-block details { margin-top: 20px; }
+    #step-5 .actions { margin-top: 0; }
+    #ready-more { margin-top: 48px; padding-top: 40px; border-top: 2px solid var(--ink); }
+    header.band { border: 0 !important; }
+    /* The first thing people see */
+    #welcome { --w: 32px; width: min(760px, calc((100vw - 24px) / var(--size, 1))); max-height: calc((100dvh - 24px) / var(--size, 1)); margin: auto; padding: 0; border: 0; border-radius: 16px; background: var(--surface); color: var(--ink); overflow-y: auto; }
+    #welcome::backdrop { background: rgba(10, 14, 24, .72); }
+    #welcome .band { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 28px var(--w); }
+    #welcome h1 { font-size: clamp(34px, calc(3.6vw / var(--size, 1)), 46px); }
+    #welcome .lang { font-size: 16px; }
+    html[data-theme]:not([data-theme="page"]) #welcome { border: 2px solid var(--ink); }
+    #welcome h1:focus { outline: none; }
+    #welcome form { padding: 24px var(--w) 0; }
+    #welcome ul { margin: 0 0 24px; padding: 0; list-style: none; }
+    #welcome li { padding-block: 12px; border-bottom: 1px solid var(--line); }
+    #welcome li:first-child { padding-top: 0; }
+    .read { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    #accept-msg:not(:empty) { margin-top: 12px; }
+    /* Always in view, and says what is missing until the box is ticked */
+    #welcome .go { position: sticky; bottom: 0; margin: 4px calc(-1 * var(--w)) 0; padding: 16px var(--w) 28px; background: var(--surface); }
+    #welcome .btn-main { width: 100%; min-height: 56px; }
+    #todo { margin-bottom: 10px; font-weight: 700; }
+    #welcome:has(#accept:checked) #todo { display: none; }
+    @media (max-width: 520px) { #steps span { display: none; } #steps li { height: 6px; padding: 0; } #welcome { --w: 20px; } }
   </style>
 </head>
 <body>
-  <main>
-    <div class="top"><span class="wordmark" translate="no">Adapt<span>AI</span></span><select id="language" aria-label="Language"></select></div>
+  <header class="band"><div class="in">
+    <div class="top"><span class="wordmark" translate="no">Adapt<span>AI</span></span><label class="lang"><span>Language</span><select id="language"></select></label></div>
     <ol id="steps" aria-label="Setup steps">
       <li><span>Seeing</span></li><li><span>Reading</span></li><li><span>Clicking</span></li><li><span>Check</span></li><li><span>Ready</span></li>
     </ol>
+  </div></header>
+  <main>
 
     <form id="profile-form">
       <div class="step" id="step-1">
-        <h1 tabindex="-1">Make websites easier to read</h1>
-        <p class="hint">Setup takes about a minute, and this page changes as you choose. Your answers stay on this computer.</p>
+        <div class="band head"><div class="in">
+          <h1 tabindex="-1">Make websites easier to read</h1>
+          <p class="hint">Setup takes about a minute, and this page changes as you choose. Your answers stay on this computer.</p>
+        </div></div>
+        <div class="in body">
+        <div class="duo">
         <fieldset>
           <legend>Which size is comfortable?</legend>
           <label class="option"><input type="radio" name="size" value="1" checked><div><b>Normal</b><span class="s1">The library opens at nine.</span></div></label>
@@ -59,78 +101,105 @@
         <fieldset>
           <legend>Which colours are clearer?</legend>
           <label class="option"><input type="radio" name="theme" value="page" checked><div><b>The website's own colours</b></div></label>
-          <label class="option"><input type="radio" name="theme" value="dark"><div><b>High contrast</b><span class="swatch" data-theme="dark">Light text on a near-black page</span></div></label>
-          <label class="option"><input type="radio" name="theme" value="cream"><div><b>Cream</b><span class="swatch" data-theme="cream">Dark text on warm paper</span></div></label>
-          <label class="option"><input type="radio" name="theme" value="blue"><div><b>Soft blue</b><span class="swatch" data-theme="blue">Dark text on a pale blue page</span></div></label>
+          <label class="option paint" data-theme="dark"><input type="radio" name="theme" value="dark"><div><b>High contrast</b><span>Light text on a near-black page</span></div></label>
+          <label class="option paint" data-theme="cream"><input type="radio" name="theme" value="cream"><div><b>Cream</b><span>Dark text on warm paper</span></div></label>
+          <label class="option paint" data-theme="blue"><input type="radio" name="theme" value="blue"><div><b>Soft blue</b><span>Dark text on a pale blue page</span></div></label>
         </fieldset>
+        </div>
         <div class="actions"><button type="button" class="btn btn-main" data-go="2">Next</button></div>
-      </div>
+      </div></div>
 
       <div class="step" id="step-2" hidden>
-        <h1 tabindex="-1">What helps with long text?</h1>
-        <p class="hint">Choose any that help, or none.</p>
+        <div class="band head"><div class="in">
+          <h1 tabindex="-1">What helps with long text?</h1>
+          <p class="hint">Choose any that help, or none.</p>
+        </div></div>
+        <div class="in body">
         <fieldset aria-label="Reading help">
           <label class="option"><input type="checkbox" name="cognitive" value="dyslexic"><div><b>OpenDyslexic letters</b><span class="dyslexic-text">Letters with heavier bottoms, so they are harder to flip.</span></div></label>
-          <label class="option"><input type="checkbox" name="cognitive" value="spacing"><div><b>More space between lines</b><span style="line-height: 2">Lines sit further apart, so it is easier to keep your place.</span></div></label>
+          <label class="option"><input type="checkbox" name="cognitive" value="spacing"><div><b>More space between lines</b><span class="loose">Lines sit further apart, so it is easier to keep your place.</span></div></label>
           <label class="option"><input type="checkbox" name="cognitive" value="simplified"><div><b>Plain language</b><span>An AI service rewrites difficult paragraphs when you ask it to. The text of that page is sent to the service. Needs an account.</span></div></label>
         </fieldset>
         <div class="actions"><button type="button" class="btn" data-go="1">Back</button><button type="button" class="btn btn-main" data-go="3">Next</button></div>
-      </div>
+      </div></div>
 
       <div class="step" id="step-3" hidden>
-        <h1 tabindex="-1">Click the yellow dot three times</h1>
-        <p class="hint" id="motor-hint" role="status"></p>
-        <div class="area" id="motor-area"><button type="button" id="motor-target-btn" aria-label="Target"></button></div>
-        <div class="actions"><button type="button" class="btn" data-go="2">Back</button><button type="button" class="btn btn-main" id="motor-next" data-go="4">Skip</button></div>
-      </div>
+        <div class="band head"><div class="in">
+          <h1 tabindex="-1">Click the yellow dot three times</h1>
+          <p class="hint" id="motor-hint" role="status"></p>
+        </div></div>
+        <div class="in body">
+        <div class="area" id="motor-area"><button type="button" id="motor-target-btn" aria-label="Target"></button><b id="motor-count" aria-hidden="true">0 / 3</b></div>
+        <div class="actions"><button type="button" class="btn" data-go="2">Back</button><button type="button" class="btn" id="motor-next" data-go="4">Skip</button></div>
+      </div></div>
 
       <div class="step" id="step-4" hidden>
-        <h1 tabindex="-1">Does this look right?</h1>
-        <p class="hint">This is how pages will look. Go back to change it.</p>
+        <div class="band head"><div class="in">
+          <h1 tabindex="-1">Does this look right?</h1>
+          <p class="hint">This is how pages will look. Go back to change it.</p>
+        </div></div>
+        <div class="in body">
+        <div class="duo">
+        <div>
+        <h2>Preview</h2>
         <div class="sample" id="sample">
           <p>The council approved the new library budget on Tuesday. The building will open two hours longer each day from March. <a href="#4">Read the full plan</a></p>
           <button type="button">Share</button>
-        </div>
+        </div></div>
         <fieldset aria-label="Final choices">
           <label class="option"><input type="checkbox" name="targets" value="on"><div><b>Larger buttons</b><span id="targets-why">Buttons and links get more space around them.</span></div></label>
           <label class="option"><input type="checkbox" name="auto" value="on" checked><div><b>Adapt every site automatically</b><span>Pages look like this as soon as they open. You can turn it off for any site. Plain language still waits for you to ask.</span></div></label>
         </fieldset>
-        <fieldset>
-          <legend>Terms and policies</legend>
-          <div class="read"><button type="button" class="btn" data-policy="terms">Terms</button><button type="button" class="btn" data-policy="privacy">Privacy policy</button><button type="button" class="btn" data-policy="cookies">Cookies</button></div>
-          <label class="option"><input type="checkbox" id="accept" aria-describedby="accept-msg"><div><b>I have read and accept the terms, the privacy policy and the cookies page</b><span>They are in English. Sending text to an AI service is asked separately, the first time you use it.</span></div></label>
-          <p class="msg error" id="accept-msg" role="alert"></p>
-        </fieldset>
+        </div>
         <div class="actions"><button type="button" class="btn" data-go="3">Back</button><button class="btn btn-main" type="submit">Save</button></div>
-      </div>
+      </div></div>
     </form>
 
     <div class="step" id="step-5" hidden>
-      <h1 tabindex="-1">AdaptAI is ready</h1>
-      <p class="hint" id="ready-hint"></p>
+      <div class="band head"><div class="in">
+        <h1 tabindex="-1">AdaptAI is ready</h1>
+        <p class="hint" id="ready-hint"></p>
+      </div></div>
+      <div class="in body">
       <div class="actions">
         <a class="btn btn-main" href="https://en.wikipedia.org/wiki/Reading" target="_blank">Try it on an article</a>
         <a class="btn" href="../profile/profile.html">Fine-tune settings</a>
       </div>
+      <div class="duo" id="ready-more">
       <div id="account-block" hidden>
-        <h2>Create your account</h2>
+        <h2>Account</h2>
         <p class="hint">Plain language needs one. You can also do this later from the AdaptAI menu.</p>
-        <div id="account"></div>
+        <details><summary class="btn">Create your account</summary><div id="account"></div></details>
       </div>
+      <div>
       <h2>Keyboard shortcuts</h2>
       <div id="shortcuts"></div>
       <h2>Keep it in reach</h2>
       <p class="hint">Click the puzzle piece at the top right of the browser, then the pin next to AdaptAI.</p>
-    </div>
+      </div></div>
+    </div></div>
   </main>
-  <dialog id="policy" aria-labelledby="policy-title">
-    <div class="bar"><button type="button" class="btn" id="policy-close">Close</button></div>
-    <div class="text" id="policy-text" lang="en"></div>
+  <dialog id="welcome" closedby="none" aria-labelledby="welcome-title">
+    <div class="band">
+      <h1 id="welcome-title" tabindex="-1" autofocus>Before you start</h1>
+      <label class="lang"><span>Language</span><select id="welcome-language"></select></label>
+    </div>
+    <form id="welcome-form" novalidate>
+      <ul>
+        <li>Changing how pages look happens on this computer</li>
+        <li>Page text is sent only when you ask for an AI feature and agree</li>
+        <li>AI can be wrong. Do not use it for medical, legal, financial or safety decisions</li>
+      </ul>
+      <div class="read" role="group" aria-label="Terms and policies"><button type="button" class="btn" data-policy="terms">Terms</button><button type="button" class="btn" data-policy="privacy">Privacy policy</button><button type="button" class="btn" data-policy="cookies">Cookies</button></div>
+      <label class="option"><input type="checkbox" id="accept" aria-describedby="accept-msg"><div><b>I have read and accept the terms, the privacy policy and the cookies page</b><span>They are in English. Sending text to an AI service is asked separately, the first time you use it.</span></div></label>
+      <p class="msg error" id="accept-msg" role="alert"></p>
+      <div class="go"><p id="todo">Tick the box to continue</p><button class="btn btn-main">Continue</button></div>
+    </form>
   </dialog>
   <script src="../lib/core.js"></script>
   <script src="../lib/strings.js"></script>
   <script src="../ui/shared.js"></script>
-  <script src="policies.js"></script>
+  <script src="../lib/policies.js"></script>
   <script src="onboarding.js"></script>
 </body>
 </html>

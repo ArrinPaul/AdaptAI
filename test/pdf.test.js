@@ -63,7 +63,7 @@ test('split words lose their hyphen, short numbered titles stay, and big documen
   assert.match(join('This was an ex-', 'periment we made.'), /experiment/);
   const day = (n) => [line(`Day ${n}`, 700, { width: 30 }), line(`We walked ${'abc'[n - 1]} long way that day, and`, 660), line(`slept ${'xyz'[n - 1]} well.`, 648)];
   assert.equal(toBlocks([day(1), day(2), day(3)]).filter((b) => /^Day \d/.test(b.text)).length, 3);
-  const started = Date.now();
+  const started = process.cpuUsage(); // work done, not time on the clock: a busy computer must not fail this
   toBlocks(Array.from({ length: 300 }, (_, n) => Array.from({ length: 40 }, (_, i) => line(`Some words on line ${n} of the text that is split diffi-`, 700 - i * 12))));
-  assert.ok(Date.now() - started < 3000);
+  assert.ok(process.cpuUsage(started).user < 3e6);
 });

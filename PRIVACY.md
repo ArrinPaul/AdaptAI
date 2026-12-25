@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated 22 December 2026.
+Last updated 25 December 2026.
 
 AdaptAI is a browser extension that makes web pages easier to read. It is run by the maintainer of the [AdaptAI project on GitHub](https://github.com/ArrinPaul/AdaptAI). This page says what it does with your data, in plain words.
 
@@ -20,12 +20,12 @@ Your reading settings, your settings for single sites, your sign-in, your email 
 
 | When you | What is sent | Why |
 | :--- | :--- | :--- |
-| Press Plain language, or Adapt with plain language on | Up to 15 paragraphs from that page | To rewrite them |
+| Press Plain language, or Adapt with plain language on | Up to 15 paragraphs from that page, each time you press | To rewrite them |
 | Press Explain on a word | The word and its sentence | To explain it |
-| Ask a question | Your question, any text you selected, and the text of the page | To answer it |
+| Ask a question | Your question, any text you selected, and the text of the page, up to 20,000 characters | To answer it |
 | Create an account, sign in, reset a password, download your data or delete your account | Your email address and password | To run your account |
 
-Each AI request goes to the AdaptAI server and then to one of the AI services below. The address and title of the page are not sent. AdaptAI does not send text from a page that shows a password or card field, but it cannot recognise every private page.
+Each AI request goes to the AdaptAI server and then to one of the AI services below. The address and title of the page are not sent. AdaptAI does not send text from a page that shows a password, card or one-time code field, but it cannot recognise every private page.
 
 **Do not use AI features on email, banking, health or other private pages.**
 
@@ -50,7 +50,7 @@ Each AI request goes to the AdaptAI server and then to one of the AI services be
 | Email address | Only as a one-way code that cannot be turned back into the address | Until you delete your account |
 | Password | Only as a salted hash | Until you delete your account |
 | Date you signed up, and the terms you accepted | As they are | Until you delete your account |
-| Number of AI requests each day | A count, without what you asked | 12 months |
+| Number of AI requests each day | A count, without what you asked | 12 months. When you delete your account, today's count stays until the day ends, so that the daily limits hold |
 | Email codes | Only as a one-way code, like your email address | 15 minutes, then deleted within a day |
 | Accounts whose email was never confirmed | The same as other accounts | 7 days |
 
@@ -59,7 +59,7 @@ Internet addresses are held in memory for up to half an hour to stop password gu
 ## Your rights
 
 - **See your data:** AdaptAI menu, Account, **Download my data**.
-- **Delete it:** AdaptAI menu, Account, **Delete account**. It is removed at once.
+- **Delete it:** AdaptAI menu, Account, **Delete account**. It is removed at once, except today's count of AI requests, which goes when the day ends.
 - **Correct it:** to change your email address, delete the account and make a new one.
 - **Say no:** turn off AI features at any time.
 - **Complain:** contact us first if you can. You can also complain to your data protection authority. In India that is the Data Protection Board.

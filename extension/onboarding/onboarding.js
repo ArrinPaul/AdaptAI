@@ -2,9 +2,10 @@
 // Answers are kept in sessionStorage until they are saved.
 const SLOW_MS = 1200; // average time per click, or any two misses, that suggests larger targets
 const form = $('profile-form');
-let saved = {}; // what is already stored, when setup is run again
+let saved = {};            // what is stored now
+const touched = new Set(); // the answers changed here and not saved yet
 
-const currentStep = () => { const n = Number(location.hash.slice(1)); return n >= 1 && n <= 5 ? n : 1; };
+const currentStep = () => { const n = Number(location.hash.slice(1)); return [1, 2, 3, 4, 5].includes(n) ? n : 1; };
 
 function showStep() {
   const n = currentStep();
@@ -26,7 +27,7 @@ const readAnswers = () => {
 };
 function fillAnswers(a) {
   form.elements.size.value = a.size;
-  form.elements.theme.value = a.theme;
+  form.querySelectorAll('[name=theme]').forEach((el) => { el.checked = el.value === a.theme; }); // none, for a theme that only the settings page offers
   form.querySelectorAll('[name=cognitive]').forEach((el) => { el.checked = a.cognitive.includes(el.value); });
   form.elements.targets.checked = a.targets;
   form.elements.auto.checked = a.auto;
@@ -43,22 +44,27 @@ function answersFrom({ userProfile, autoAdapt }) {
     auto: autoAdapt !== false,
   };
 }
+// Only what was changed here. Everything else keeps its newest stored value, whatever other tab it came from.
 function readProfile() {
   const a = readAnswers();
   const before = self.AdaptCore.normalizeProfile(saved.userProfile || {});
+  const cognitive = touched.has('cognitive') ? { dyslexicFont: a.cognitive.includes('dyslexic'), simplifyText: a.cognitive.includes('simplified') } : {};
+  const spacing = a.cognitive.includes('spacing') ? before.visual.lineHeight ?? 1.8 : null;
   return {
+    ...before,
     visual: {
-      // Themes chosen on the settings page are not all offered here, so none may be selected.
-      theme: a.theme || before.visual.theme,
-      // Running setup again keeps sizes that were fine-tuned on the settings page.
-      fontScale: nearestSize(before.visual.fontScale) === a.size ? before.visual.fontScale : Number(a.size),
-      lineHeight: a.cognitive.includes('spacing') ? before.visual.lineHeight ?? 1.8 : null,
+      theme: touched.has('theme') ? a.theme : before.visual.theme,
+      fontScale: touched.has('size') && nearestSize(before.visual.fontScale) !== a.size ? Number(a.size) : before.visual.fontScale,
+      lineHeight: touched.has('cognitive') ? spacing : before.visual.lineHeight,
     },
-    cognitive: { dyslexicFont: a.cognitive.includes('dyslexic'), simplifyText: a.cognitive.includes('simplified'), language: before.cognitive.language },
-    motor: { targetExpansion: a.targets },
-    audio: before.audio,
-    tools: before.tools,
+    cognitive: { ...before.cognitive, ...cognitive },
+    motor: { targetExpansion: touched.has('targets') ? a.targets : before.motor.targetExpansion },
   };
+}
+const savedKey = () => JSON.stringify(saved.userProfile ?? null);
+function keepDraft() {
+  if (touched.size) sessionStorage.setItem('setup', JSON.stringify({ answers: readAnswers(), touched: [...touched], savedKey: savedKey() }));
+  else sessionStorage.removeItem('setup');
 }
 
 // Shows the answers on this page at once, so nobody has to finish setup in text they cannot read.
@@ -69,7 +75,9 @@ function applyHere() {
   $('sample').style.setProperty('--s', 1); // the page around it is already at this size
 }
 form.addEventListener('change', (e) => {
-  sessionStorage.setItem('setup', JSON.stringify(readAnswers()));
+  touched.add(e.target === form ? 'targets' : e.target.name);
+  if (e.target.name === 'targets') $('targets-why').textContent = t('Buttons and links get more space around them.');
+  keepDraft();
   const top = e.target.getBoundingClientRect?.().top;
   applyHere();
   // Resizing moves everything: keep the choice just made under the pointer.
@@ -78,9 +86,24 @@ form.addEventListener('change', (e) => {
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (currentStep() !== 4) { location.hash = currentStep() + 1; return; } // Enter in an earlier step
-  await chrome.storage.local.set({ userProfile: readProfile(), autoAdapt: readAnswers().auto, extensionEnabled: true, showTip: true });
-  sessionStorage.removeItem('setup');
+  saved = await chrome.storage.local.get(['userProfile', 'autoAdapt']);
+  const autoAdapt = touched.has('auto') ? readAnswers().auto : saved.autoAdapt !== false;
+  const userProfile = readProfile();
+  touched.clear();
+  keepDraft();
+  await chrome.storage.local.set({ userProfile, autoAdapt, extensionEnabled: true, showTip: true });
   location.hash = 5;
+});
+// Settings changed in another tab: show them here, except for the answers given in this one.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !(changes.userProfile || changes.autoAdapt)) return;
+  if (changes.userProfile) saved.userProfile = changes.userProfile.newValue;
+  if (changes.autoAdapt) saved.autoAdapt = changes.autoAdapt.newValue;
+  if (!saved.userProfile) return;
+  const mine = readAnswers(), stored = answersFrom(saved);
+  fillAnswers(Object.fromEntries(Object.keys(stored).map((k) => [k, touched.has(k) ? mine[k] : stored[k]])));
+  keepDraft();
+  applyHere();
 });
 
 // ---- Terms and policies: a pop-up over setup until they are accepted ----
@@ -101,12 +124,12 @@ $('welcome-form').addEventListener('submit', async (e) => {
 });
 $('welcome').addEventListener('close', () => { if (!accepted) $('welcome').showModal(); }); // closedby="none" ignores Escape. This is for browsers without it.
 
-// ---- Click test: three hits, timed, counting misses ----
-let clicks, misses, startedAt;
+// ---- Click test: three hits, timed from the first one so that reading and scrolling do not count ----
+let clicks, misses, startedAt, byKeyboard;
 function startMotorTest() {
   clicks = 0;
   misses = 0;
-  startedAt = performance.now();
+  byKeyboard = false;
   $('motor-target-btn').disabled = false;
   $('motor-count').textContent = '0 / 3';
   $('motor-next').textContent = t('Skip');
@@ -116,6 +139,8 @@ function startMotorTest() {
 $('motor-area').addEventListener('click', (e) => {
   if (clicks >= 3) return;
   if (e.target !== $('motor-target-btn')) { misses++; return; }
+  if (e.detail === 0) byKeyboard = true; // says nothing about hitting small targets
+  if (!clicks) startedAt = performance.now();
   clicks++;
   $('motor-count').textContent = `${clicks} / 3`;
   if (clicks < 3) {
@@ -124,10 +149,11 @@ $('motor-area').addEventListener('click', (e) => {
     $('motor-hint').textContent = t('{0} more', 3 - clicks);
     return;
   }
-  const slow = (performance.now() - startedAt) / 3 > SLOW_MS || misses >= 2;
-  form.elements.targets.checked = slow;
-  form.dispatchEvent(new Event('change'));
-  $('targets-why').textContent = slow ? t('Turned on, because the small dot took a while to hit.') : t('Left off, because you hit the small dot easily.');
+  const slow = !byKeyboard && ((performance.now() - startedAt) / 2 > SLOW_MS || misses >= 2);
+  // Larger buttons that are already on stay on: the test may suggest them, never take them away.
+  const wasOn = form.elements.targets.checked;
+  if (slow && !wasOn) { form.elements.targets.checked = true; form.dispatchEvent(new Event('change')); }
+  $('targets-why').textContent = t(slow && !wasOn ? 'Turned on, because the small dot took a while to hit.' : wasOn || byKeyboard ? 'Buttons and links get more space around them.' : 'Left off, because you hit the small dot easily.');
   $('motor-hint').textContent = t('Done');
   e.target.disabled = true;
   $('motor-next').textContent = t('Next');
@@ -137,8 +163,10 @@ $('motor-area').addEventListener('click', (e) => {
 
 // ---- Ready ----
 async function showReady() {
-  const { userProfile, autoAdapt } = await chrome.storage.local.get(['userProfile', 'autoAdapt']);
+  const { userProfile, autoAdapt, authToken } = await chrome.storage.local.get(['userProfile', 'autoAdapt', 'authToken']);
   if (!userProfile) { location.hash = 1; return; } // opened directly, before finishing
+  if (touched.size) { location.hash = 4; return; } // changed after saving: Save comes first
+  $('account-block').querySelector('summary').textContent = t(authToken ? 'Your account' : 'Create your account');
   $('ready-hint').textContent = autoAdapt !== false
     ? t('Your settings now apply to every site you open. To see a page as it was, press Restore in its corner.')
     : t('Press Adapt in the corner of any page to use your settings.');
@@ -152,9 +180,12 @@ Promise.all([chrome.storage.local.get(['userProfile', 'autoAdapt', 'termsAccepte
   showLanguages($('language'));
   showLanguages($('welcome-language'));
   saved = stored;
-  const draft = sessionStorage.getItem('setup');
-  if (draft) fillAnswers(JSON.parse(draft));
-  else if (stored.userProfile) fillAnswers(answersFrom(stored));
+  if (stored.userProfile) fillAnswers(answersFrom(stored));
+  const draft = JSON.parse(sessionStorage.getItem('setup') || 'null');
+  if (draft?.touched && draft.savedKey === savedKey()) { // an old draft never beats newer settings
+    fillAnswers(draft.answers);
+    draft.touched.forEach((name) => touched.add(name));
+  } else sessionStorage.removeItem('setup');
   applyHere();
   showAccount($('account'));
   showShortcuts($('shortcuts'));

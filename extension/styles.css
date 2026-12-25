@@ -12,12 +12,23 @@ html[data-adaptai~="theme-blue"] { --adaptai-bg: #e3eefb; --adaptai-text: #16243
 html[data-adaptai~="theme-green"] { --adaptai-bg: #e2f1e4; --adaptai-text: #17291b; --adaptai-link: #1a3f7a; color-scheme: light; }
 html[data-adaptai~="theme-yellow"] { --adaptai-bg: #000000; --adaptai-text: #ffe600; --adaptai-link: #7fdbff; color-scheme: dark; }
 
-/* content.js marks every element that paints its own background, whatever its tag. */
+/* On paper: dark ink on white, whatever the theme. */
+@media print { html[data-adaptai~="themed"] { --adaptai-bg: #fff; --adaptai-text: #000; --adaptai-link: #1e40af; color-scheme: light; } }
+
+/* lib/marks.js marks what each element paints, whatever its tag. */
 html[data-adaptai~="themed"],
-html[data-adaptai~="themed"] :is(body, [data-adaptai-bg]) { background-color: var(--adaptai-bg) !important; }
+html[data-adaptai~="themed"] :is(body, [data-adaptai-bg~="solid"]) { background-color: var(--adaptai-bg) !important; }
 html[data-adaptai~="loading"] :not(svg, svg *, img, picture, video, canvas, iframe) { background-color: var(--adaptai-bg) !important; }
-html[data-adaptai~="themed"] [data-adaptai-bg="gradient"] { background-image: none !important; }
-html[data-adaptai~="themed"] [data-adaptai-bg="icon"] { background-color: var(--adaptai-text) !important; }
+html[data-adaptai~="themed"] [data-adaptai-bg~="solid"] { background-image: none !important; }
+html[data-adaptai~="themed"] [data-adaptai-bg~="before"]::before,
+html[data-adaptai~="themed"] [data-adaptai-bg~="after"]::after { background: var(--adaptai-bg) !important; }
+html[data-adaptai~="themed"] [data-adaptai-bg~="icon"] { background-color: var(--adaptai-text) !important; }
+/* Bars and switches keep their colour. The line keeps them visible when it is close to the page's. */
+html[data-adaptai~="themed"] [data-adaptai-bg~="shape"] { outline: 1px solid color-mix(in srgb, var(--adaptai-text) 45%, transparent) !important; }
+html[data-adaptai~="themed"] [data-adaptai-bg~="fill"] { fill: var(--adaptai-text) !important; }
+html[data-adaptai~="themed"] [data-adaptai-bg~="stroke"] { stroke: var(--adaptai-text) !important; }
+/* A row or button that only paints itself under the pointer */
+html[data-adaptai~="themed"] :hover:not(html, body, [data-adaptai-bg], svg, svg *) { background-color: transparent !important; background-image: none !important; }
 html[data-adaptai~="themed"] :not(svg, svg *) {
   color: var(--adaptai-text) !important;
   -webkit-text-fill-color: currentcolor !important;
@@ -26,26 +37,33 @@ html[data-adaptai~="themed"] :not(svg, svg *) {
 }
 html[data-adaptai~="themed"] :is(a[href], a[href] :not(svg, svg *)) { color: var(--adaptai-link) !important; }
 html[data-adaptai~="themed"] a[href] { text-decoration: underline !important; }
+html[data-adaptai~="themed"] [data-adaptai-bg~="clear"] { color: transparent !important; }
+html[data-adaptai~="themed"] ::placeholder { color: color-mix(in srgb, var(--adaptai-text) 78%, var(--adaptai-bg)) !important; opacity: 1 !important; }
+html[data-adaptai~="themed"] mark { outline: 1px solid currentcolor !important; }
+html[data-adaptai~="themed"] :focus-visible { outline-color: var(--adaptai-link) !important; }
+/* While the site's own look is being measured, nothing may fade from one state to the other. */
+html[data-adaptai-measure] *, html[data-adaptai-measure] *::before, html[data-adaptai-measure] *::after { transition: none !important; }
 
-/* Text */
-html[data-adaptai~="font"] :is(body, p, h1, h2, h3, h4, h5, h6, li, dt, dd, a, label, td, th, blockquote, button, input, textarea) {
+/* Text. Each size is the site's own size times the reader's, so larger never means smaller. */
+html[data-adaptai~="font"] :is(body, p, h1, h2, h3, h4, h5, h6, li, dt, dd, blockquote, td, th, [data-adaptai-text]:not([data-adaptai-text="icon"])) {
   font-family: 'OpenDyslexic', sans-serif !important;
 }
-html[data-adaptai~="scale"] :is(p, li, dt, dd, blockquote) { font-size: calc(1rem * var(--adaptai-scale)) !important; line-height: 1.5 !important; }
-html[data-adaptai~="scale"] h1 { font-size: calc(2rem * var(--adaptai-scale)) !important; line-height: 1.2 !important; }
-html[data-adaptai~="scale"] h2 { font-size: calc(1.5rem * var(--adaptai-scale)) !important; line-height: 1.25 !important; }
-html[data-adaptai~="scale"] h3 { font-size: calc(1.25rem * var(--adaptai-scale)) !important; line-height: 1.3 !important; }
-html[data-adaptai~="scale"] :is(h4, h5, h6) { font-size: calc(1.1rem * var(--adaptai-scale)) !important; line-height: 1.3 !important; }
-html[data-adaptai~="lines"] :is(p, li, dt, dd, blockquote, td, th) { line-height: var(--adaptai-lines) !important; }
+html[data-adaptai~="scale"] [data-adaptai-text] { font-size: calc(var(--adaptai-size) * var(--adaptai-scale)) !important; line-height: var(--adaptai-height) !important; }
+html[data-adaptai~="lines"] :is(p, li, dt, dd, blockquote, td, th, [data-adaptai-text="body"]) { line-height: var(--adaptai-lines) !important; }
+html:is([data-adaptai~="scale"], [data-adaptai~="lines"], [data-adaptai~="font"]) [data-adaptai-grow] { height: auto !important; max-height: none !important; white-space: normal !important; }
 
 /* Larger click targets. Never sets display, so hidden buttons stay hidden. */
-html[data-adaptai~="targets"] :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], select) {
+html[data-adaptai~="targets"] :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], input[type="image"], select, summary, a[class*="btn" i], a[class*="button" i]):not([data-adaptai-tight] > *) {
   min-height: 44px !important;
   min-width: 44px !important;
-  padding-inline: 16px !important;
 }
-html[data-adaptai~="targets"] :is(nav a, li a) { padding-block: 8px !important; }
+html[data-adaptai~="targets"] :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], select):not([data-adaptai-tight] > *) { padding-inline: 16px !important; }
+/* The room is added to the list item too, so one link never covers the next. */
+html[data-adaptai~="targets"] li:has(> a:only-child), html[data-adaptai~="targets"] li > a:only-child { padding-block: 8px !important; }
 html[data-adaptai~="targets"] :is(input[type="checkbox"], input[type="radio"]) { min-width: 24px !important; min-height: 24px !important; }
+
+/* Room to scroll past the toolbar at the end of the page */
+html[data-adaptai-room]::after { content: ''; display: block; height: var(--adaptai-room); }
 
 /* Reading aloud: the paragraph being read, and the word being spoken */
 ::highlight(adaptai-line) { background-color: #fff3bf; color: #172033; }
@@ -53,5 +71,5 @@ html[data-adaptai~="targets"] :is(input[type="checkbox"], input[type="radio"]) {
 
 /* Focus mode: only the article, and only the paragraph in use at full strength */
 html[data-adaptai~="focus"] [data-adaptai-hide] { display: none !important; }
-html[data-adaptai~="focus"] [data-adaptai-dim] { opacity: .3 !important; transition: opacity .15s ease-out !important; }
-@media (prefers-reduced-motion: reduce) { html[data-adaptai~="focus"] [data-adaptai-dim] { transition: none !important; } }
+html[data-adaptai~="focus"] [data-adaptai-dim] { opacity: .3 !important; }
+html[data-adaptai~="focus"] [data-adaptai-dim] [data-adaptai-dim] { opacity: 1 !important; }

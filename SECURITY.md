@@ -10,11 +10,12 @@ Please do not describe a security problem in a public issue. Open an issue that 
 | :--- | :--- |
 | Stolen AI keys | Kept on the server only, never in the extension |
 | Stolen database | No email addresses, only keyed one-way codes. Passwords salted and hashed with scrypt. No page text |
-| Password guessing | 20 account actions per address in 15 minutes. Email codes stop after five wrong tries |
+| Password guessing | 20 account actions per internet address in 15 minutes, and 50 wrong passwords an hour per account from all addresses together. Email codes stop after five wrong tries |
 | Stolen sign-in | Expires after 7 days. A new password signs out every device |
-| Websites calling the API | Refused by the browser: only extensions are allowed |
+| Websites calling the API | Refused by the server and by the browser: only extensions are allowed |
+| Websites pressing AdaptAI's own buttons | The toolbar is closed to the page around it |
 | Harmful text in a page or an AI reply | Page text is marked as untrusted. Replies are shown as text, never as code |
-| Sending private pages by mistake | Consent first, only on a button press, never from pages with password or card fields |
+| Sending private pages by mistake | Consent first, only on a button press, never from pages with password, card or one-time code fields, also in frames |
 | Running out of money | Daily limits per person and in total |
 | Bad code reaching users | Tests, a real-browser test and CodeQL must pass before a change is merged |
 

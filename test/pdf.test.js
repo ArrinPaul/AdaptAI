@@ -28,3 +28,42 @@ test('pieces on one line are joined, list items stay apart, and an empty page is
   assert.equal(toBlocks([[line('• First thing to do', 700), line('• Second thing to do', 688)]]).length, 2);
   assert.deepEqual(toBlocks([[], []]), []);
 });
+
+test('chapter titles, years, double spacing, lists, addresses and compound words survive', () => {
+  const texts = (pages) => toBlocks(pages).map((b) => b.text);
+  const chapter = (n) => [line(`Chapter ${n}`, 700, { size: 20, width: 90 }), line(`Text number ${'one two three'.split(' ')[n - 1]} fills a whole line,`, 660), line(`and ${'some lots loads'.split(' ')[n - 1]} more.`, 648), line(String(n), 20, { width: 5 })];
+  assert.deepEqual(texts([chapter(1), chapter(2), chapter(3)]).filter((x) => /^(Chapter )?\d$/.test(x)), ['Chapter 1', 'Chapter 2', 'Chapter 3']);
+  assert.ok(texts([[line('It was founded in', 700), line('a small town, long ago', 688), line('and opened again in', 676), line('1945', 664, { width: 20 }), line('after the war had', 652), line('ended for everyone', 640), line('in the country.', 628)]]).join(' ').includes('1945'));
+  assert.equal(texts([[line('The first line of a double spaced', 700, { size: 12 }), line('paragraph goes on for three whole', 672, { size: 12 }), line('lines before it ends.', 644, { size: 12 })]]).length, 1);
+  assert.equal(texts([[line('● One', 700, { width: 40 }), line('- Two', 688, { width: 40 }), line('a) Three', 676, { width: 40 })]]).length, 3);
+  assert.deepEqual(texts([[line('Send your letter to the address that follows now', 700), line('Jane Doe', 676, { width: 60 }), line('12 High Street', 664, { width: 80 }), line('Springfield', 652, { width: 70 })]]).slice(1), ['Jane Doe', '12 High Street', 'Springfield']);
+  assert.match(texts([[line('This is a well-', 700), line('known fact.', 688)]])[0], /well-known/);
+});
+
+test('right-to-left lines stay whole', () => {
+  const piece = (str, x, width) => ({ str, x, y: 700, width, size: 10, rtl: true });
+  assert.deepEqual(toBlocks([[piece('مرحبا', 300, 40), piece('بكم', 270, 27), { ...piece('هنا', 240, 27), eol: true }]]).map((b) => b.text), ['مرحبا بكم هنا']);
+});
+
+test('an Arabic word inside an English line keeps the order of its letters', () => {
+  const at = (str, x, width, rtl) => ({ str, x, y: 700, width, size: 12, eol: false, rtl });
+  assert.equal(toBlocks([[at('The word ', 0, 50, false), at('ب', 50, 6, true), at('ا', 56, 4, true), at('ت', 60, 6, true), at('ك', 66, 6, true), at(' means book', 72, 60, false)]])[0].text, 'The word كتاب means book');
+});
+
+test('Arabic, Hindi and Tamil from PDFs printed by Chrome read as they were written', () => {
+  const pieces = require('./fixtures/chrome-pdf-pieces.json'); // [str, x, y, width, eol, rtl], as pdf.js gave them
+  const text = (l) => toBlocks([pieces[l].map(([str, x, y, width, eol, rtl]) => ({ str, x, y, width, size: 12, eol: Boolean(eol), rtl: Boolean(rtl) }))]).map((b) => b.text).join('|');
+  assert.equal(text('ar'), 'ذهب الولد إلى المدرسة في عام 1945 ثم عاد إلى البيت مع صديقه القديم وجلس يقرأ كتابا طويلا عن تاريخ المدينة والناس فيها.');
+  assert.ok(text('hi').startsWith('किताब की दुकान ताकि')); // the file itself has lost some joined letters after this
+  assert.equal(text('ta'), 'செய்தி கொடுத்தான், பையன் பேசினான்.');
+});
+
+test('split words lose their hyphen, short numbered titles stay, and big documents are quick', () => {
+  const join = (a, b) => toBlocks([[line(a, 700), line(b, 688)]])[0].text;
+  assert.match(join('This was an ex-', 'periment we made.'), /experiment/);
+  const day = (n) => [line(`Day ${n}`, 700, { width: 30 }), line(`We walked ${'abc'[n - 1]} long way that day, and`, 660), line(`slept ${'xyz'[n - 1]} well.`, 648)];
+  assert.equal(toBlocks([day(1), day(2), day(3)]).filter((b) => /^Day \d/.test(b.text)).length, 3);
+  const started = process.cpuUsage(); // work done, not time on the clock: a busy computer must not fail this
+  toBlocks(Array.from({ length: 300 }, (_, n) => Array.from({ length: 40 }, (_, i) => line(`Some words on line ${n} of the text that is split diffi-`, 700 - i * 12))));
+  assert.ok(process.cpuUsage(started).user < 3e6);
+});

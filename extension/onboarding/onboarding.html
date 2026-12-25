@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="../ui/ui.css">
   <style>
     body { font-size: 18px; }
-    .lang { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+    .lang { min-width: 0; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
     .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding-block: 20px; }
     #steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 18px; }
     #steps li { padding-top: 8px; border-top: 6px solid color-mix(in srgb, currentColor 24%, transparent); }
@@ -24,10 +24,11 @@
     h2:not(:first-child) { margin-top: 36px; }
     fieldset { display: grid; gap: 12px; padding: 0; border: 0; min-width: 0; }
     legend { margin-bottom: 16px; padding: 0; font-weight: 700; font-size: 24px; line-height: 1.25; }
-    .option { display: flex; gap: 16px; align-items: flex-start; padding: 16px 20px; border: 2px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
+    .option { display: flex; min-width: 0; gap: 16px; align-items: flex-start; padding: 16px 20px; border: 2px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
     .option:not(.paint):hover { background: var(--raised); }
     .option:has(:checked) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
     .option input { flex: none; width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--ink); }
+    .option > div { min-width: 0; overflow-wrap: anywhere; }
     .option span { display: block; margin-top: 4px; max-width: 34em; }
     .option:has(:checked) > div > b { background: var(--mark); color: var(--on-mark); box-shadow: 0 0 0 3px var(--mark); border-radius: 1px; }
     /* Samples show their real size, whatever size the page is now. */
@@ -68,8 +69,10 @@
     .read { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
     #accept-msg:not(:empty) { margin-top: 12px; }
     /* Always in view, and says what is missing until the box is ticked */
-    #welcome .go { position: sticky; bottom: 0; margin: 4px calc(-1 * var(--w)) 0; padding: 16px var(--w) 28px; background: var(--surface); }
+    #welcome .go { position: sticky; bottom: 0; margin: 4px calc(-1 * var(--w)) 0; padding: 16px var(--w) 28px; z-index: 1; background: var(--surface); }
     #welcome .btn-main { width: 100%; min-height: 56px; }
+    #welcome { scroll-padding-bottom: 180px; }
+    @media (max-height: 560px), (max-width: 420px) { #welcome .go { position: static; } #welcome { scroll-padding-bottom: 16px; } }
     #todo { margin-bottom: 10px; font-weight: 700; }
     #welcome:has(#accept:checked) #todo { display: none; }
     @media (max-width: 520px) { #steps span { display: none; } #steps li { height: 6px; padding: 0; } #welcome { --w: 20px; } }

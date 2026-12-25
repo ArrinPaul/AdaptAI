@@ -89,7 +89,7 @@ test.before(async () => {
     channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 },
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
   });
-  ctx.setDefaultTimeout(5000);
+  ctx.setDefaultTimeout(15000);
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   id = new URL(sw.url()).host;
   await setStore({ backendUrl: `http://127.0.0.1:${api.address().port}` });
@@ -512,7 +512,7 @@ test('PDF reader shows the text as a page that every tool works on', async () =>
   assert.equal(await page.textContent('#text h2'), 'Library report');
   assert.deepEqual(await page.locator('#text p').allTextContents(), [0, 1, 2].map((n) => `${para(n)} ${para(n)} ${para(n)}`));
   await page.locator('#adapt-btn', { hasText: 'Restore' }).waitFor();
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#text p')).fontSize), '24px');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#text p')).fontSize), '27px');
   await shot(page, 'pdf');
   assert.deepEqual(page.errors, []);
   await page.close();

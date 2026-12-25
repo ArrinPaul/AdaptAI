@@ -353,7 +353,8 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     'POST /ai/explain': (req) => ai(req, 'explain'),
   };
 
-  const server = http.createServer(async (req, res) => {
+  // A request that trickles in must not hold a place for minutes.
+  const server = http.createServer({ requestTimeout: 20000, headersTimeout: 10000, connectionsCheckingInterval: 5000 }, async (req, res) => {
     const origin = req.headers.origin || '';
     // Browsers may call this API from extensions only. A web page cannot send JSON without asking first,
     // and is refused here even if it tries.
@@ -379,7 +380,6 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(JSON.stringify(body));
   });
-  server.requestTimeout = 20000; // a request that trickles in must not hold a place for minutes
   server.on('close', () => { clearInterval(cleaner); db.close(); });
   return server;
 }

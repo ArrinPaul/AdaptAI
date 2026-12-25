@@ -26,11 +26,11 @@ const rewrites = new Map(); // what the AI wrote before, so adapting again does 
 
 const isVisible = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : true);
 
-// Paragraphs and prose list items worth rewriting, and not rewritten yet. Media, code and controls are never touched.
+// Paragraphs and prose list items worth rewriting, and not rewritten yet. Not plain boxes: those are also menus,
+// rows of a mailbox and lines of code. Media, code and controls are never touched.
 function getTargets() {
   const found = [];
-  for (const el of document.querySelectorAll('p, main li, article li, div')) {
-    if (el.localName === 'div' && (el.textContent.trim().length < 80 || el.closest('header, aside, a, button, label, [role="button"], [role="dialog"]'))) continue; // many sites put their text in plain boxes
+  for (const el of document.querySelectorAll('p, main li, article li')) {
     if (el.closest('nav, footer, pre') || el.isContentEditable || originals.some((o) => o.el === el)) continue;
     if (el.querySelector('p, ul, ol, div, table, img, svg, video, iframe, input, button, select, textarea, code, math')) continue;
     // One paragraph longer than a whole request cannot be sent, and must not hold up the ones after it.

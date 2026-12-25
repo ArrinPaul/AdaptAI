@@ -168,6 +168,7 @@ Every pull request runs all of these plus CodeQL. `main` accepts a change only w
 
 - Rewrites have not been tested with readers. An AI can also get facts wrong, so use Restore to check anything important.
 - Rewriting works in parts of up to 15 paragraphs, one part for each press. Links whose words did not survive follow after the text in brackets, and Restore brings the original back. One paragraph of more than about 7,000 characters is left as it is.
+- Plain language rewrites paragraphs and list items. Some sites put their text in plain boxes instead, and that text stays as it is.
 - Hindi and Tamil were translated by AI and need a check by native speakers.
 - PDFs lose their pictures, tables and columns can come out in the wrong order, and scans have no text to show.
 - Some voices, mostly online ones, do not report words, so only the paragraph is highlighted.

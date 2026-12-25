@@ -15,6 +15,8 @@ Every feature was tested on its own, in a real browser or with scripts, on 24 an
 | Table rows in a PDF run together | Medium |
 | A numbered title of normal size and more than 12 letters, such as "Exercise number 1", can be taken for a page header when it repeats at the top of three PDF pages | Low |
 | Someone who knows an address can use up its email codes for 15 minutes at a time, and sign-up says when an address has an account | Low |
+| Plain language leaves text alone on sites that put it in plain boxes instead of paragraphs. Listen and Ask do read it | Medium |
+| A cookie banner made of a plain box is hidden while Focus is on | Low |
 | A paragraph of more than about 7,000 characters is not rewritten. The reader is told | Low |
 
 Not tested: real AI answers, real email, real screen readers, touch screens, online voices, locked PDFs, and PDFs from Word. Hindi and Tamil texts still need a native speaker.

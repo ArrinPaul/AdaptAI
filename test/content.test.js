@@ -43,7 +43,7 @@ test('a rewrite that arrives after Restore is ignored', async () => {
 
 test('AI text is inserted as text, and images, code and form controls are left alone', async () => {
   const { d, sent, toggle } = load(
-    `<p id=a>${LONG}</p><p id=img>${LONG}<img></p><p><code>${LONG}</code></p><footer><p>${LONG}</p></footer>`,
+    `<p id=a>${LONG}</p><p id=img>${LONG}<img></p><p><code>${LONG}</code></p><footer><p>${LONG}</p></footer><div><span>Asha</span> <span>${LONG}</span> <span>10:42</span></div>`,
     { reply: () => ({ ok: true, paragraphs: ['<img src=x onerror=alert(1)>'] }) });
   toggle(); await tick();
   assert.equal(sent[0].paragraphs.length, 1);

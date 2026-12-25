@@ -52,6 +52,26 @@ test('AI text is inserted as text, and images, code and form controls are left a
   assert.ok(d.querySelector('#img img'));
 });
 
+test('text in plain boxes is rewritten, but not mail rows, menus, code or things to press', async () => {
+  const prose = `${LONG} ${LONG}`;
+  const others = [`<div><span>Asha</span> <span>${prose}</span> <span>10:42</span></div>`, `<div role="option">${prose}</div>`, `<div onclick="x()">${prose}</div>`, `<div style="white-space:pre">${prose}</div>`, `<div style="display:flex">${prose}</div>`, `<div>${'word '.repeat(30)}</div>`, `<div>${'<a href="#">Menu link.</a> '.repeat(9)}</div>`];
+  const { d, sent, toggle } = load(`<div id=a>${prose}</div>${others.join('')}`, { reply: () => ({ ok: true, paragraphs: ['Easy.'] }) });
+  const before = d.body.innerHTML;
+  toggle(); await tick();
+  assert.equal(JSON.stringify(sent.filter((m) => m.action === 'rewrite').map((m) => m.paragraphs)), JSON.stringify([[prose]]));
+  assert.equal(d.getElementById('a').textContent, 'Easy.');
+  toggle(); await tick();
+  assert.equal(d.body.innerHTML, before);
+});
+
+test('a paragraph that is too long for one request is rewritten in pieces, whole', async () => {
+  const text = Array.from({ length: 300 }, (_, i) => `Sentence number ${i} is about the library.`).join(' ');
+  const { d, sent, toggle } = load(`<p id=a>${text}</p>`, { reply: (m) => ({ ok: true, paragraphs: m.paragraphs }) });
+  toggle(); await new Promise((r) => setTimeout(r, 300));
+  assert.ok(sent.filter((m) => m.action === 'rewrite').length > 1);
+  assert.equal(d.getElementById('a').textContent, text);
+});
+
 test('a failed rewrite leaves the text alone and tells the reader', async () => {
   const { d, toggle } = load(`<p id=a>${LONG}</p>`, { reply: () => ({ ok: false, error: 'Sign in' }) });
   toggle(); await tick();

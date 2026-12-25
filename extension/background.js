@@ -76,7 +76,7 @@ async function account({ step, email, ...details }) {
   if (reply.token) await chrome.storage.local.set({ authToken: reply.token, authEmail: email.toLowerCase(), authVerified: reply.verified });
   if (step === 'verify') await chrome.storage.local.set({ authVerified: true });
   if (step === 'delete') await signOut();
-  return { data: reply.data, mailOff: reply.mailOff, mailError: reply.mailError };
+  return { data: reply.data, mailOff: reply.mailOff, mailError: reply.mailError, ticket: reply.ticket };
 }
 const signOut = () => chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']);
 

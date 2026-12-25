@@ -17,7 +17,7 @@ async function start(t, fetchImpl = async () => gemini(GOOD), env = {}, usersFil
   const call = async (url, body, token, headers = {}) => {
     const r = await fetch(`http://127.0.0.1:${server.address().port}${url}`, {
       method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
     });
     return { status: r.status, body: await r.json(), headers: r.headers };
   };
@@ -89,7 +89,7 @@ test('CORS allows extensions only; oversized bodies are rejected', async (t) => 
   const origin = async (Origin) => (await call('/auth/login', {}, null, { Origin })).headers.get('access-control-allow-origin');
   assert.equal(await origin('https://evil.example'), null);
   assert.equal(await origin('chrome-extension://abc'), 'chrome-extension://abc');
-  assert.equal((await call('/auth/login', { email: 'a@b.co', password: 'x'.repeat(70000) })).status, 413);
+  assert.equal((await call('/auth/login', { email: 'a@b.co', password: 'x'.repeat(140000) })).status, 413);
 });
 
 // Catches the emails instead of sending them.
@@ -102,6 +102,7 @@ function mailbox() {
   };
   return { codes, fetchImpl };
 }
+const mailed = async (codes, n) => { for (let i = 0; i < 100 && codes.length < n; i++) await new Promise((r) => setTimeout(r, 10)); assert.equal(codes.length, n); };
 const MAIL = { RESEND_API_KEY: 'r', MAIL_FROM: 'AdaptAI <hi@example.com>' };
 
 test('with email set up, AI needs a confirmed address', async (t) => {
@@ -109,11 +110,12 @@ test('with email set up, AI needs a confirmed address', async (t) => {
   const { call, signup } = await start(t, fetchImpl, MAIL);
   const token = await signup();
   assert.equal((await call('/ai/rewrite', REWRITE, token)).status, 403);
-  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: 'nope' })).status, 400);
-  assert.equal((await call('/auth/verify', { email: 'other@b.co', code: codes[0] })).status, 400, 'a code works for one address only');
-  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: codes[0] })).status, 200);
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: 'nope' }, token)).status, 400);
+  assert.equal((await call('/auth/verify', { email: 'other@b.co', code: codes[0] }, token)).status, 401, 'a code works for one address only');
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: codes[0] })).status, 401, 'needs the sign-in that chose the password');
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: codes[0] }, token)).status, 200);
   assert.equal((await call('/ai/rewrite', REWRITE, token)).status, 200);
-  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: codes[0] })).status, 400, 'a code works once');
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: codes[0] }, token)).status, 400, 'a code works once');
 });
 
 test('password reset signs out old sessions; codes cannot be guessed; unknown emails are not revealed', async (t) => {
@@ -121,9 +123,11 @@ test('password reset signs out old sessions; codes cannot be guessed; unknown em
   const { call, signup } = await start(t, fetchImpl, MAIL);
   const old = await signup();
   assert.deepEqual((await call('/auth/forgot', { email: 'nobody@b.co' })).body, (await call('/auth/forgot', { email: 'a@b.co' })).body);
+  await mailed(codes, 2);
   for (let i = 0; i < 5; i++) await call('/auth/reset', { email: 'a@b.co', code: 'x', password: 'password2' });
   assert.equal((await call('/auth/reset', { email: 'a@b.co', code: codes.at(-1), password: 'password2' })).status, 400, 'five wrong tries end the code');
   await call('/auth/forgot', { email: 'a@b.co' });
+  await mailed(codes, 3);
   const fresh = await call('/auth/reset', { email: 'a@b.co', code: codes.at(-1), password: 'password2' });
   assert.equal(fresh.status, 200);
   assert.equal((await call('/ai/rewrite', REWRITE, old)).status, 401);
@@ -191,10 +195,71 @@ test('old records are removed on time', async (t) => {
   const ago = (days) => new Date(Date.now() - days * 864e5).toISOString();
   const user = db.prepare('INSERT INTO users (id, salt, hash, created, verified) VALUES (?, 1, 1, ?, ?)');
   user.run('old-unconfirmed', ago(8), 0); user.run('new-unconfirmed', ago(6), 0); user.run('old-confirmed', ago(900), 1);
-  const use = db.prepare('INSERT INTO usage VALUES (?, 1, 1)');
+  const use = db.prepare("INSERT INTO usage VALUES (?, 'old-confirmed', 1)");
   use.run(ago(400).slice(0, 10)); use.run(ago(300).slice(0, 10));
   createApp({ env, usersFile: file }).emit('close');
   assert.deepEqual(db.prepare('SELECT id FROM users ORDER BY id').all().map((r) => r.id), ['new-unconfirmed', 'old-confirmed']);
   assert.equal(db.prepare('SELECT count(*) AS n FROM usage').get().n, 1);
   db.close();
+});
+
+test('deleting the account does not reset the daily limits, and old sign-ins stay out of a new account', async (t) => {
+  const { call, signup } = await start(t, undefined, { DAILY_PER_USER: '2', DAILY_TOTAL: '2' });
+  const old = await signup();
+  await call('/ai/rewrite', REWRITE, old);
+  await call('/ai/rewrite', REWRITE, old);
+  await call('/auth/delete', { email: 'a@b.co', password: 'password1' });
+  const fresh = await signup();
+  assert.equal((await call('/ai/rewrite', REWRITE, old)).status, 401);
+  assert.equal((await call('/ai/rewrite', REWRITE, fresh)).status, 429);
+  assert.equal((await call('/ai/rewrite', REWRITE, await signup('c@d.co'))).status, 503);
+});
+
+test('signing up again with someone else\'s unconfirmed address does not get it confirmed', async (t) => {
+  const { codes, fetchImpl } = mailbox();
+  const { call, signup } = await start(t, fetchImpl, MAIL);
+  const owner = await signup();
+  await call('/auth/signup', { email: 'a@b.co', password: 'stranger1', ...OK });
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code: codes[1] }, owner)).status, 401);
+});
+
+test('empty questions and AI outages do not use up the allowance, but a useless answer does', async (t) => {
+  let answer = { ok: false, status: 500 };
+  const { call, signup } = await start(t, async () => answer, { DAILY_PER_USER: '1', GROQ_API_KEY: '' });
+  const token = await signup();
+  assert.equal((await call('/ai/ask', { question: { toString: 1 } }, token)).status, 400);
+  assert.equal((await call('/ai/rewrite', REWRITE, token)).status, 502);
+  answer = gemini('nonsense');
+  assert.equal((await call('/ai/rewrite', REWRITE, token)).status, 502);
+  assert.equal((await call('/ai/rewrite', REWRITE, token)).status, 429);
+});
+
+test('a mail problem at sign-up still gives the account; a server without mail says so', async (t) => {
+  const broken = await start(t, async () => ({ ok: false, status: 500 }), MAIL);
+  t.mock.method(console, 'error', () => {});
+  const { status, body } = await broken.call('/auth/signup', { email: 'a@b.co', password: 'password1', ...OK });
+  assert.equal(status, 200);
+  assert.ok(body.token && /could not be sent/.test(body.mailError));
+  const none = await start(t);
+  assert.equal((await none.call('/auth/forgot', { email: 'a@b.co' })).body.mailOff, true);
+});
+
+test('wrong passwords are limited per account from any number of addresses, and a /64 block counts as one', async (t) => {
+  const { call, signup } = await start(t, undefined, { TRUST_PROXY: '1' });
+  await signup();
+  const login = async (from, password) => (await call('/auth/login', { email: 'a@b.co', password }, null, { 'X-Forwarded-For': from })).status;
+  for (let i = 0; i < 50; i += 10) assert.deepEqual(new Set(await Promise.all(Array.from({ length: 10 }, (_, j) => login(`10.0.${i}.${j}`, 'wrong-one')))), new Set([401]));
+  assert.equal(await login('10.9.9.9', 'password1'), 429);
+  const seen = [];
+  for (let i = 0; i < 21; i++) seen.push((await call('/auth/login', { email: 'bad' }, null, { 'X-Forwarded-For': `2001:db8::${i + 1}` })).status);
+  assert.equal(seen[20], 429);
+});
+
+test('web pages, form posts and disguised addresses are refused; accents can be typed either way', async (t) => {
+  const { call } = await start(t);
+  assert.equal((await call('/auth/login', { email: 'a@b.co', password: 'password1' }, null, { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await call('/auth/login', { email: 'a@b.co', password: 'password1' }, null, { 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await call('/auth/signup', { email: 'x<a@b.co>', password: 'password1', ...OK })).status, 400);
+  assert.equal((await call('/auth/signup', { email: 'jos\u00e9@b.co', password: 'pass\u00e9word', ...OK })).status, 200);
+  assert.equal((await call('/auth/login', { email: 'jose\u0301@b.co', password: 'passe\u0301word' })).status, 200);
 });

@@ -1,0 +1,14 @@
+{
+  "name": {
+    "message": "AdaptAI"
+  },
+  "description": {
+    "message": "Makes web pages and PDFs easier to read: larger text, calm colours, read aloud with word highlighting, and plain language."
+  },
+  "adapt": {
+    "message": "Adapt or restore this page"
+  },
+  "ask": {
+    "message": "Open the reading assistant"
+  }
+}

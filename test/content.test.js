@@ -9,8 +9,9 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'extension', f), 
 const LONG = 'This paragraph is long enough for AdaptAI to want to rewrite it.';
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
-function load(html, { reply, profile = { cognitive: { simplifyText: true } } } = {}) {
+function load(html, { reply, profile = { cognitive: { simplifyText: true } }, webdriver = true } = {}) {
   const w = new JSDOM(`<!doctype html><body>${html}</body>`, { runScripts: 'outside-only', url: 'https://example.com/' }).window;
+  w.navigator.webdriver = webdriver;
   const sent = [];
   const listeners = [];
   w.chrome = {
@@ -19,6 +20,7 @@ function load(html, { reply, profile = { cognitive: { simplifyText: true } } } =
   };
   w.eval(read('lib/core.js'));
   w.eval(read('lib/strings.js'));
+  w.eval(read('lib/marks.js'));
   w.eval(read('content.js'));
   return { w, d: w.document, sent, toggle: () => listeners[0]({ action: 'toggle_adapt' }, null, () => {}) };
 }
@@ -62,4 +64,18 @@ test('text from a page with a password form is never sent', async () => {
   toggle(); await tick();
   assert.deepEqual(sent, []);
   assert.equal(d.getElementById('a').textContent, LONG);
+});
+
+test('a website cannot reach into the toolbar', async () => {
+  const { d, toggle } = load('<p>x</p>', { webdriver: false, reply: () => ({ ok: true }) });
+  toggle(); await tick();
+  assert.equal(d.getElementById('adaptai-widget-host').shadowRoot, null);
+});
+
+test('a password shown as text, a card field, and a sign-in frame also keep the text here', async () => {
+  for (const field of ['<input autocomplete="new-password">', '<input autocomplete="section-a cc-number">', '<iframe></iframe>']) {
+    const { sent, toggle } = load(`<p>${LONG}</p>${field}`, { reply: (m) => ({ ok: true, private: m.action === 'check_frames', paragraphs: ['x'] }) });
+    toggle(); await tick();
+    assert.ok(!sent.some((m) => m.action === 'rewrite'), field);
+  }
 });

@@ -4,33 +4,43 @@ pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdf.worker.m
 
 const say = (text) => { $('pdf-msg').textContent = t(text); };
 
-async function read(data, name) {
+let newest = 0; // a file chosen later wins, however long the first one takes
+async function read(data, name, mine) {
   $('start').hidden = false;
   $('text').hidden = true;
   let pdf;
   try {
     pdf = await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
   } catch (e) {
+    if (mine !== newest) return;
     say(e.name === 'PasswordException' ? 'This PDF has a password, so it cannot be opened here.' : 'This file could not be read as a PDF.');
     return;
   }
-  const pages = [];
+  const pages = [], broken = [];
   for (let n = 1; n <= pdf.numPages; n++) {
     $('pdf-msg').textContent = t('Reading page {0} of {1}', n, pdf.numPages);
-    const page = await pdf.getPage(n);
-    const { items } = await page.getTextContent();
+    let page, items;
+    try { page = await pdf.getPage(n); ({ items } = await page.getTextContent()); }
+    catch { items = []; broken.push(n); } // one damaged page must not hide the others
+    if (mine !== newest) return;
     pages.push(items.filter((i) => i.str !== undefined).map((i) => ({
-      str: i.str, x: i.transform[4], y: i.transform[5], width: i.width, size: i.height || Math.hypot(i.transform[2], i.transform[3]), eol: i.hasEOL,
+      str: i.str, x: i.transform[4], y: i.transform[5], width: i.width, size: i.height || Math.hypot(i.transform[2], i.transform[3]), eol: i.hasEOL, rtl: i.dir === 'rtl',
     })));
-    page.cleanup();
+    page?.cleanup();
   }
   const { info } = await pdf.getMetadata().catch(() => ({ info: {} }));
+  if (mine !== newest) return;
   const blocks = self.AdaptPdf.toBlocks(pages);
   if (!blocks.length) { say('This PDF is made of pictures, with no text to read. It may be a scan.'); return; }
   document.title = info.Title || name;
-  $('text').lang = info.Language || '';
-  if (!info.Language) $('text').removeAttribute('lang');
-  $('text').replaceChildren(...blocks.map(({ heading, text }) => {
+  // Without a language of its own the text would be read with the voice of the menus.
+  const guess = info.Language ? null : await chrome.i18n.detectLanguage(blocks.slice(0, 40).map((b) => b.text).join(' ').slice(0, 5000)).catch(() => null);
+  if (mine !== newest) return;
+  $('text').lang = info.Language || guess?.languages[0]?.language.replace('und', '') || '';
+  const title = Object.assign(document.createElement('h1'), { textContent: document.title, dir: 'auto', tabIndex: -1 });
+  if (blocks[0].heading && blocks[0].text.toLowerCase() === document.title.trim().toLowerCase()) blocks.shift();
+  const missing = broken.map((n) => Object.assign(document.createElement('p'), { textContent: t('Page {0} could not be read, so its text is missing.', n), lang: t.language }));
+  $('text').replaceChildren(title, ...missing, ...blocks.map(({ heading, text }) => {
     const el = document.createElement(heading ? 'h2' : 'p');
     el.textContent = text;
     el.dir = 'auto';
@@ -38,7 +48,9 @@ async function read(data, name) {
   }));
   $('start').hidden = true;
   $('text').hidden = false;
+  $('another').hidden = false;
   scrollTo(0, 0);
+  title.focus({ preventScroll: true }); // screen readers say which PDF has opened
   addTools();
 }
 
@@ -53,21 +65,33 @@ function addTools() {
   document.body.append(script);
 }
 
+const fileName = (url) => {
+  const name = new URL(url).pathname.split('/').at(-1);
+  try { return decodeURIComponent(name); } catch { return name; } // a % that stands for itself
+};
 async function open(url) {
+  const mine = ++newest;
   $('original').href = url;
   $('original').hidden = false;
   say('Opening the PDF');
   try {
     const res = await fetch(url, { credentials: 'include' });
     if (!res.ok) throw new Error(res.status);
-    await read(await res.arrayBuffer(), decodeURIComponent(new URL(url).pathname.split('/').at(-1)));
+    await read(await res.arrayBuffer(), fileName(url), mine);
   } catch {
-    say('This PDF could not be opened from its address. Download it, then choose the file here.');
+    if (mine === newest) say('This PDF could not be opened from its address. Download it, then choose the file here.');
   }
 }
 
-const openFile = async (file) => { if (file) { $('original').hidden = true; await read(await file.arrayBuffer(), file.name); } };
-$('file').addEventListener('change', (e) => openFile(e.target.files[0]));
+async function openFile(file) {
+  if (!file) return;
+  const mine = ++newest;
+  $('original').hidden = true;
+  try { await read(await file.arrayBuffer(), file.name, mine); }
+  catch { if (mine === newest) say('This file could not be read as a PDF.'); }
+}
+$('file').addEventListener('change', async (e) => { const [file] = e.target.files; await openFile(file); $('file').value = ''; }); // the same file can be chosen again
+$('another').addEventListener('click', () => $('file').click());
 document.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('over'); });
 document.addEventListener('dragleave', () => document.body.classList.remove('over'));
 document.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('over'); openFile(e.dataTransfer.files[0]); });

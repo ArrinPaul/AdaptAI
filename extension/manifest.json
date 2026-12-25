@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "AdaptAI",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "minimum_chrome_version": "120",
-  "description": "Makes web pages and PDFs easier to read: larger text, calm colours, read aloud with word highlighting, and plain language.",
+  "default_locale": "en",
+  "description": "__MSG_description__",
   "permissions": [
     "storage",
     "activeTab",
@@ -23,12 +24,14 @@
       "js": [
         "lib/core.js",
         "lib/strings.js",
+        "lib/marks.js",
         "content.js"
       ],
       "css": [
         "styles.css"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true
     }
   ],
   "web_accessible_resources": [
@@ -54,14 +57,14 @@
       "suggested_key": {
         "default": "Alt+A"
       },
-      "description": "Adapt or restore this page"
+      "description": "__MSG_adapt__"
     },
     "activate_ai_assistant": {
       "suggested_key": {
         "default": "Ctrl+Shift+U",
         "mac": "Command+Shift+U"
       },
-      "description": "Open the reading assistant"
+      "description": "__MSG_ask__"
     }
   },
   "icons": {

@@ -1,9 +1,11 @@
 // Service worker: shortcuts, accounts, and calls to the AdaptAI backend, which holds the AI keys.
-importScripts('lib/core.js');
+importScripts('lib/core.js', 'lib/strings.js');
 const DEFAULT_BACKEND = 'http://localhost:8787';
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-  if (reason === 'install') chrome.tabs.create({ url: 'onboarding/onboarding.html' });
+  // Setup, and again when the terms have changed: it asks to accept them.
+  const { termsAccepted } = await chrome.storage.local.get('termsAccepted');
+  if (reason === 'install' || (reason === 'update' && termsAccepted?.version !== self.AdaptCore.TERMS_VERSION)) chrome.tabs.create({ url: 'onboarding/onboarding.html' });
   // Tabs that are already open have no working copy of AdaptAI after an install or update.
   for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
     if (!tab.discarded) addToTab(tab.id).catch(() => {}); // some sites, like the Web Store, are off limits
@@ -12,8 +14,8 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 
 // ---- Talking to a tab ----
 async function addToTab(tabId) {
-  await chrome.scripting.insertCSS({ target: { tabId }, files: ['styles.css'] });
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['lib/core.js', 'lib/strings.js', 'content.js'] });
+  await chrome.scripting.insertCSS({ target: { tabId, allFrames: true }, files: ['styles.css'] });
+  await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['lib/core.js', 'lib/strings.js', 'lib/marks.js', 'content.js'] });
 }
 async function sendToTab(tabId, message) {
   try {
@@ -24,21 +26,25 @@ async function sendToTab(tabId, message) {
   }
 }
 
-// A shortcut must never seem to do nothing, so the toolbar icon says why. The badge clears on the next page.
-function explain(tabId, text, title) {
+// A shortcut must never seem to do nothing, so the toolbar icon says why. The badge clears when the shortcut works, and on the next page.
+async function explain(tabId, text, title) {
+  const t = self.AdaptStrings.translator((await chrome.storage.local.get('language')).language);
   chrome.action.setBadgeBackgroundColor({ tabId, color: '#ffe16b' });
   chrome.action.setBadgeText({ tabId, text });
-  chrome.action.setTitle({ tabId, title });
+  chrome.action.setTitle({ tabId, title: t(title) });
 }
 async function runCommand(command, tab) {
   const action = { trigger_adaptation: 'toggle_adapt', activate_ai_assistant: 'toggle_assistant' }[command];
   if (!action || !tab?.id) return;
   const { extensionEnabled } = await chrome.storage.local.get('extensionEnabled');
-  if (extensionEnabled === false) { explain(tab.id, 'Off', 'AdaptAI is off. Click to turn it on'); return; }
-  try { await sendToTab(tab.id, { action }); }
-  catch { explain(tab.id, '!', 'The browser does not let extensions change this page'); }
+  if (extensionEnabled === false) { await explain(tab.id, 'Off', 'AdaptAI is off. Click to turn it on'); return; }
+  try { await sendToTab(tab.id, { action }); await explain(tab.id, '', 'AdaptAI'); }
+  catch { await explain(tab.id, '!', 'The browser does not let extensions change this page'); }
 }
 chrome.commands.onCommand.addListener(runCommand);
+chrome.storage.onChanged.addListener(async (changes) => {
+  if (changes.extensionEnabled?.newValue) for (const { id } of await chrome.tabs.query({})) explain(id, '', 'AdaptAI').catch(() => {});
+});
 
 // ---- Backend ----
 async function callBackend(path, body, token) {
@@ -55,18 +61,21 @@ async function callBackend(path, body, token) {
     throw new Error('Cannot reach the AdaptAI server');
   }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && token) await signOut();
-  if (!res.ok) throw new Error(data.error || `The server returned an error (${res.status})`);
+  // A late answer about an old sign-in must not end a newer one.
+  if (res.status === 401 && token && (await chrome.storage.local.get('authToken')).authToken === token) await signOut();
+  if (!res.ok) throw new Error(data.error || 'The server returned an error');
   return data;
 }
 
 // step: signup, login, verify, forgot, reset, export or delete.
 async function account({ step, email, ...details }) {
-  const reply = await callBackend(`/auth/${step}`, { ...details, email, action: undefined });
+  // Confirming an address, or asking for another code, is tied to the sign-in on this computer.
+  const { authToken } = ['verify', 'forgot'].includes(step) ? await chrome.storage.local.get('authToken') : {};
+  const reply = await callBackend(`/auth/${step}`, { ...details, email, action: undefined }, authToken);
   if (reply.token) await chrome.storage.local.set({ authToken: reply.token, authEmail: email.toLowerCase(), authVerified: reply.verified });
   if (step === 'verify') await chrome.storage.local.set({ authVerified: true });
   if (step === 'delete') await signOut();
-  return { data: reply.data };
+  return { data: reply.data, mailOff: reply.mailOff, mailError: reply.mailError };
 }
 const signOut = () => chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']);
 
@@ -85,15 +94,23 @@ const handlers = {
   explain: ({ word, sentence, language }) => callAi('/ai/explain', { word, sentence, language }),
   account,
   sign_out: signOut,
+  // Is there a password or card form in a frame of this page? Each frame looks for itself.
+  check_frames: async (_message, tabId) => {
+    const results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => Boolean(self.adaptaiIsPrivate?.()) });
+    return { private: results.some((r) => r.result) };
+  },
   open_pdf: ({ url }) => { chrome.tabs.create({ url: `pdf/reader.html?src=${encodeURIComponent(url)}` }); return Promise.resolve(); },
   to_tab: ({ tabId, message }) => sendToTab(tabId, message),
 };
 
 // Every reply is { ok: true, ...result } or { ok: false, error }.
-chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  // A page and the frames in it share one look. Only the page itself sets it.
+  if (request?.action === 'look' && sender.tab && sender.frameId === 0) { chrome.tabs.sendMessage(sender.tab.id, { action: 'look', look: request.look }).catch(() => {}); return false; }
+  if (request?.action === 'get_look' && sender.tab) { chrome.tabs.sendMessage(sender.tab.id, { action: 'get_look' }, { frameId: 0 }).then((look) => sendResponse({ look }), () => sendResponse({})); return true; }
   const handler = Object.hasOwn(handlers, request?.action) && handlers[request.action];
   if (!handler) return false;
-  handler(request).then(
+  handler(request, sender.tab?.id).then(
     (result) => sendResponse({ ok: true, ...result }),
     (e) => sendResponse({ ok: false, error: e.message }),
   );

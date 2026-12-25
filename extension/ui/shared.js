@@ -140,13 +140,18 @@ function showAccount(container) {
     $('code-cancel').hidden = view === 'verify' && !authToken;
     $('code-hint').textContent = t('We sent a code to {0}. It works for 15 minutes.', email);
   }
+  const NO_MAIL = 'This server cannot send email. Whoever runs it can read the code in its window.';
   let lastReply;
+  let busy = false;
   // Runs one account step. Returns true when it worked, and shows the reason when it did not.
   async function step(name, details, working) {
+    if (busy) return false; // a second press would send it twice
     say(working);
+    busy = true;
     const reply = await chrome.runtime.sendMessage({ action: 'account', step: name, email, ...details });
+    busy = false;
     lastReply = reply;
-    say(reply.ok ? '' : reply.error, !reply.ok);
+    say(reply.ok ? reply.mailError || (reply.mailOff ? NO_MAIL : '') : reply.error, !reply.ok || Boolean(reply.mailError || reply.mailOff));
     return reply.ok;
   }
   const show = (next) => { view = next; container.querySelectorAll('input:not(#auth-email, #auth-agree)').forEach((el) => { el.value = ''; }); return render(); };
@@ -172,7 +177,7 @@ function showAccount(container) {
     if (ok) show('form');
   });
   // A reset code also confirms the address, so one kind of code is enough.
-  $('code-resend').addEventListener('click', async () => { if (await step('forgot', {}, 'Sending a code')) say('A new code is on its way'); });
+  $('code-resend').addEventListener('click', async () => { if (await step('forgot', {}, 'Sending a code') && !lastReply.mailOff) say('A new code is on its way'); });
   $('code-cancel').addEventListener('click', async () => { if (view === 'verify') await chrome.runtime.sendMessage({ action: 'sign_out' }); say(''); show('form'); });
   $('auth-logout').addEventListener('click', async () => { await chrome.runtime.sendMessage({ action: 'sign_out' }); show('form'); });
   $('auth-export').addEventListener('click', () => { say(''); show('export'); });

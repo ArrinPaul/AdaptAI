@@ -512,7 +512,7 @@ test('PDF reader shows the text as a page that every tool works on', async () =>
   assert.equal(await page.textContent('#text h2'), 'Library report');
   assert.deepEqual(await page.locator('#text p').allTextContents(), [0, 1, 2].map((n) => `${para(n)} ${para(n)} ${para(n)}`));
   await page.locator('#adapt-btn', { hasText: 'Restore' }).waitFor();
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#text p')).fontSize), '24px');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#text p')).fontSize), '27px');
   await shot(page, 'pdf');
   assert.deepEqual(page.errors, []);
   await page.close();

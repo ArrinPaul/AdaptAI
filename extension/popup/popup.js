@@ -4,16 +4,18 @@ const READER = chrome.runtime.getURL('pdf/reader.html');
 const siteKeys = ['skipSites', 'siteSettings', 'userProfile'];
 
 async function render() {
-  const stored = await chrome.storage.local.get(['extensionEnabled', 'autoAdapt', 'aiConsent', ...siteKeys]);
+  const stored = await chrome.storage.local.get(['extensionEnabled', 'autoAdapt', 'aiConsent', 'termsAccepted', ...siteKeys]);
   const on = stored.extensionEnabled !== false;
   $('master-toggle').checked = on;
   $('status-text').textContent = on ? t('AdaptAI is on') : t('AdaptAI is off');
-  $('finish-setup').hidden = Boolean(stored.userProfile);
-  $('trigger-adapt').classList.toggle('btn-main', Boolean(stored.userProfile)); // one main action at a time
+  const ready = Boolean(stored.userProfile) && stored.termsAccepted?.version === self.AdaptCore.TERMS_VERSION; // new terms ask again
+  $('finish-setup').hidden = ready;
+  $('trigger-adapt').classList.toggle('btn-main', ready); // one main action at a time
 
   const tab = await activeTab();
-  const url = URL.canParse(tab?.url || '') ? new URL(tab.url) : null;
-  const inReader = tab?.url?.startsWith(READER);
+  const address = tab?.url || tab?.pendingUrl || ''; // a tab that is still opening has only the second
+  const url = URL.canParse(address) ? new URL(address) : null;
+  const inReader = address.startsWith(READER);
   const usable = inReader || ['http:', 'https:', 'file:'].includes(url?.protocol);
   const site = !inReader && usable && url.hostname;
   applyToPage(stored.userProfile);
@@ -27,9 +29,11 @@ async function render() {
     li.append(t(name), shown);
     return li;
   });
+  const left = Boolean(stored.skipSites?.includes(site));
+  if (left) rows.splice(0, rows.length, Object.assign(document.createElement('li'), { textContent: t('Leave as it is') }));
   if (!rows.length) rows.push(Object.assign(document.createElement('li'), { textContent: t('Nothing turned on yet') }));
   $('settings-list').replaceChildren(...rows);
-  const own = Object.hasOwn(stored.siteSettings || {}, site);
+  const own = self.AdaptCore.hasOwnSettings(stored.siteSettings, site);
   $('link-profile').href = `../profile/profile.html${own ? `?site=${encodeURIComponent(site)}` : ''}`;
 
   const state = usable && await chrome.tabs.sendMessage(tab.id, { action: 'get_state' }).catch(() => null);
@@ -37,7 +41,7 @@ async function render() {
   const canChange = usable && !(inReader && !state); // the reader has nothing to change until a PDF is open
   $('trigger-adapt').disabled = !on;
   $('trigger-adapt').hidden = on && !canChange;
-  $('trigger-adapt').dataset.pdf = pdf ? tab.url : '';
+  $('trigger-adapt').dataset.pdf = pdf ? address : '';
   $('trigger-adapt').textContent = pdf ? t('Read this PDF in AdaptAI') : state?.adapted ? t('Restore this page') : t('Adapt this page');
   if (on && !usable) $('status-text').textContent = t('On for other sites');
   $('blocked').hidden = !on || usable;
@@ -45,7 +49,7 @@ async function render() {
 
   $('site-row').hidden = !(on && stored.userProfile && site && !pdf);
   $('site-label').textContent = t('Settings for {0}', site);
-  $('site-mode').value = stored.skipSites?.includes(site) ? 'off' : own ? 'own' : 'same';
+  $('site-mode').value = left ? 'off' : own ? 'own' : 'same';
 }
 
 $('master-toggle').addEventListener('change', async (e) => {
@@ -58,11 +62,11 @@ $('site-mode').addEventListener('change', async (e) => {
   const site = new URL((await activeTab()).url).hostname;
   const { skipSites = [], siteSettings = {}, userProfile } = await chrome.storage.local.get(siteKeys);
   const others = skipSites.filter((s) => s !== site);
-  if (mode === 'own') siteSettings[site] ??= userProfile;
-  if (mode === 'same') delete siteSettings[site];
+  if (mode === 'own') siteSettings[site] = { ...(siteSettings[site] || userProfile), paused: false };
+  if (mode === 'same' && siteSettings[site]) siteSettings[site].paused = true; // kept, for when the reader comes back to them
   await chrome.storage.local.set({ skipSites: mode === 'off' ? [...others, site] : others, siteSettings });
-  if (mode === 'own') chrome.tabs.create({ url: `profile/profile.html?site=${encodeURIComponent(site)}` });
-  else setTimeout(render, 150); // the page needs a moment to change before we ask for its state
+  // No new tab here: arrow keys pass through every choice, and each one counts as chosen.
+  setTimeout(async () => { await render(); if (mode === 'own') $('page-msg').textContent = t('Press Change below to choose its settings'); }, 150); // the page needs a moment to change before we ask for its state
 });
 
 $('trigger-adapt').addEventListener('click', async (e) => {

@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="../ui/ui.css">
   <style>
     body { font-size: 18px; }
-    .lang { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+    .lang { min-width: 0; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
     .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding-block: 20px; }
     #steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 18px; }
     #steps li { padding-top: 8px; border-top: 6px solid color-mix(in srgb, currentColor 24%, transparent); }
@@ -68,8 +68,10 @@
     .read { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
     #accept-msg:not(:empty) { margin-top: 12px; }
     /* Always in view, and says what is missing until the box is ticked */
-    #welcome .go { position: sticky; bottom: 0; margin: 4px calc(-1 * var(--w)) 0; padding: 16px var(--w) 28px; background: var(--surface); }
+    #welcome .go { position: sticky; bottom: 0; margin: 4px calc(-1 * var(--w)) 0; padding: 16px var(--w) 28px; z-index: 1; background: var(--surface); }
     #welcome .btn-main { width: 100%; min-height: 56px; }
+    #welcome { scroll-padding-bottom: 180px; }
+    @media (max-height: 560px), (max-width: 420px) { #welcome .go { position: static; } #welcome { scroll-padding-bottom: 16px; } }
     #todo { margin-bottom: 10px; font-weight: 700; }
     #welcome:has(#accept:checked) #todo { display: none; }
     @media (max-width: 520px) { #steps span { display: none; } #steps li { height: 6px; padding: 0; } #welcome { --w: 20px; } }

@@ -3,9 +3,12 @@
 if (!self.adaptaiIsRunning?.()) {
 self.adaptaiIsRunning = () => Boolean(chrome.runtime?.id);
 
-const { normalizeProfile, profileFor, shouldAutoAdapt, fitParagraphs, MAX_PARAGRAPHS, THEMES, THEME_NAMES, AI_CONSENT_VERSION } = self.AdaptCore;
+const { normalizeProfile, profileFor, shouldAutoAdapt, fitParagraphs, MAX_ASK, MAX_PAGE_TEXT, THEMES, THEME_NAMES, AI_CONSENT_VERSION } = self.AdaptCore;
 let t = self.AdaptStrings.translator();
 const HOST_ID = 'adaptai-widget-host';
+const marks = self.AdaptMarks;
+const isTop = window === window.top; // frames follow the page around them, and have no toolbar
+let active = false; // AdaptAI is on in this page
 
 // ---------------------------------------------------------------
 // Adapting the page
@@ -16,141 +19,224 @@ let automatic = false;   // adapted by itself, not by the reader pressing Adapt
 let dismissed = false;   // the reader pressed Restore, so leave this page alone
 let profile = normalizeProfile();
 let run = 0;             // goes up on every adapt/restore, so a late AI reply is ignored
-let lastRewrite = null;  // { key, paragraphs } so adapting again does not call the AI again
+let starting = null;     // set while Adapt waits for the settings, so a second press can undo it
+let rewriting = false;
+let pageTheme = null;    // colours chosen in the toolbar, for this page only
+const rewrites = new Map(); // what the AI wrote before, so adapting again does not call it again
 
 const isVisible = (el) => (el.checkVisibility ? el.checkVisibility() : true);
 
-// Paragraphs and prose list items worth rewriting. Media, code and controls are never touched.
+// Paragraphs and prose list items worth rewriting, and not rewritten yet. Media, code and controls are never touched.
 function getTargets() {
   const found = [];
   for (const el of document.querySelectorAll('p, main li, article li')) {
-    if (found.length === MAX_PARAGRAPHS) break;
-    if (el.closest('nav, footer, [contenteditable="true"], pre')) continue;
+    if (el.closest('nav, footer, pre') || el.isContentEditable || originals.some((o) => o.el === el)) continue;
     if (el.querySelector('p, ul, ol, div, table, img, svg, video, iframe, input, button, select, textarea, code, math')) continue;
-    if (el.textContent.trim().length > 40 && isVisible(el)) found.push(el);
+    // One paragraph longer than a whole request cannot be sent, and must not hold up the ones after it.
+    if (el.textContent.trim().length > 40 && isVisible(el) && fitParagraphs([textOf(el)]).length) found.push(el);
   }
   return found;
 }
 const textOf = (el) => el.textContent.trim().replace(/\s+/g, ' ');
 
-// Puts new text in a paragraph and re-links any original link whose words are still there.
+// Where `label` stands in `text` as whole words, not as part of a longer one.
+function findWords(text, label) {
+  const [where, what] = [text.toLowerCase(), label.toLowerCase()];
+  const letter = /[\p{L}\p{M}\p{N}]/u;
+  for (let at = where.indexOf(what); at !== -1; at = where.indexOf(what, at + 1)) {
+    if (!letter.test(where[at - 1] || '') && !letter.test(where[at + what.length] || '')) return at;
+  }
+  return -1;
+}
+// Puts new text in a paragraph and re-links any original link whose words are still there. The other links,
+// all of them when the text is now in another language, follow after the text, so none is lost.
 function replaceText(el, text) {
-  originals.push({ el, nodes: [...el.childNodes], dir: el.getAttribute('dir'), lang: el.getAttribute('lang') });
+  const before = { el, nodes: [...el.childNodes], dir: el.getAttribute('dir'), lang: el.getAttribute('lang') };
   el.dir = 'auto'; // the new text may be in another language
   if (profile.cognitive.language !== 'same') el.lang = profile.cognitive.language;
-  const parts = [];
+  const parts = [], others = [];
   let rest = text;
   for (const link of el.querySelectorAll('a[href]')) {
     const label = textOf(link);
-    const at = label.length > 1 ? rest.toLowerCase().indexOf(label.toLowerCase()) : -1;
-    if (at === -1) continue;
+    const at = label.length > 1 ? findWords(rest, label) : -1;
     const copy = link.cloneNode(false);
+    if (at === -1) { if (label) { copy.textContent = label; others.push(others.length ? ' · ' : ' (', copy); } continue; }
     copy.textContent = rest.slice(at, at + label.length);
     parts.push(rest.slice(0, at), copy);
     rest = rest.slice(at + label.length);
   }
-  el.replaceChildren(...parts, rest);
+  el.replaceChildren(...parts, rest, ...others, others.length ? ')' : '');
+  originals.push({ ...before, placed: el.textContent, language: profile.cognitive.language });
 }
 
-// Contrast themes recolour all text, so every painted background must change with it.
-function markBackgrounds(top) {
-  const marks = []; // read every style first, then write: mixing the two makes big pages crawl
-  for (const el of [top, ...top.querySelectorAll('*')]) {
-    if (el.id === HOST_ID || el instanceof SVGElement || el.hasAttribute('data-adaptai-bg')) continue;
-    const { backgroundColor, backgroundImage, maskImage } = getComputedStyle(el);
-    if (maskImage && maskImage !== 'none') marks.push([el, 'icon']); // the background is the icon
-    else if (backgroundImage.includes('gradient')) marks.push([el, 'gradient']);
-    else if (backgroundColor !== 'rgba(0, 0, 0, 0)') marks.push([el, '']);
-  }
-  for (const [el, kind] of marks) el.setAttribute('data-adaptai-bg', kind);
-}
 let flags = [];      // what is on now, e.g. ['on', 'dark', 'scale']
 let sizes = {};      // CSS variables that go with the flags
-let repairs = 0;
+let repairs = [];    // when the page last removed something of ours
+let measured = false; // the page carries our marks
 let focusRefresh = null;
-let changed = new Set(); // elements whose class changed, waiting to be checked
+let changed = new Set(); // elements that changed, waiting to be checked
 const themed = () => flags.includes('themed');
+const resized = () => flags.some((f) => ['scale', 'lines', 'font'].includes(f));
 
 const isLoading = () => document.readyState === 'loading';
 // While the page loads its colours are not known yet, so a theme covers everything instead of flashing.
 const wanted = () => [...flags, ...(themed() && isLoading() ? ['loading'] : [])].join(' ');
+const WATCH = { childList: true, subtree: true, attributes: true, attributeFilter: ['data-adaptai', 'class', 'style', 'hidden', 'open', 'aria-expanded', 'aria-selected', 'aria-checked', 'aria-pressed', 'data-state', 'data-theme'] };
 
-function showFlags() {
-  const root = document.documentElement; // looked up each time: some sites replace it
+// Our own changes to the page must not look like the page's.
+function quietly(change) {
+  const theirs = watcher.takeRecords();
+  change();
+  watcher.takeRecords();
+  if (theirs.length) onChanges(theirs);
+}
+const pageColour = () => ({ dark: 'rgb(9, 9, 11)', yellow: 'rgb(0, 0, 0)', light: 'rgb(255, 255, 255)', cream: 'rgb(251, 243, 224)', blue: 'rgb(227, 238, 251)', green: 'rgb(226, 241, 228)' }[currentTheme()]);
+
+function setVariables(root) {
   for (const name of ['--adaptai-scale', '--adaptai-lines']) {
     if (sizes[name]) root.style.setProperty(name, sizes[name]); else root.style.removeProperty(name);
   }
-  if (flags.length) root.dataset.adaptai = wanted(); else delete root.dataset.adaptai;
-  if (!themed()) document.querySelectorAll('[data-adaptai-bg]').forEach((el) => el.removeAttribute('data-adaptai-bg'));
-  else if (!isLoading()) markBackgrounds(document.body);
+  if (!root.getAttribute('style')) root.removeAttribute('style');
+}
+// Puts the settings on the page. Sizes and colours are measured with our own styles off for a moment.
+function showFlags() {
+  const root = document.documentElement; // looked up each time: some sites replace it
+  if (!root) return;
+  quietly(() => {
+    if (document.body && !isLoading() && (flags.length || measured)) {
+      measured = flags.length > 0;
+      root.dataset.adaptaiMeasure = '';
+      delete root.dataset.adaptai;
+      marks.clear(document.body);
+      const text = resized() && marks.markText(document.body);
+      const paint = themed() && marks.markBackgrounds(document.body, pageColour());
+      if (text) text.write();
+      if (paint) paint();
+      setVariables(root);
+      if (flags.length) root.dataset.adaptai = wanted();
+      if (flags.includes('targets')) marks.markTightRows(document.body);
+      if (text) text.fit();
+      getComputedStyle(root).color; // lets the new look take effect before fading is allowed again
+      delete root.dataset.adaptaiMeasure;
+    } else {
+      setVariables(root);
+      if (flags.length) root.dataset.adaptai = wanted(); else delete root.dataset.adaptai;
+    }
+  });
+}
+// The paragraph at the top of the window stays there, although everything above it changes size.
+function keepPlace(change) {
+  const seen = scrollY > 0 && [...document.querySelectorAll('h1, h2, h3, p, li, img, pre')].find((el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.height; });
+  const top = seen && seen.getBoundingClientRect().top;
+  change();
+  if (seen?.isConnected) scrollBy({ top: seen.getBoundingClientRect().top - top, behavior: 'instant' });
 }
 
 // Pages keep adding content and opening menus, and some rebuild themselves, which wipes out what we added.
 const watcher = new MutationObserver((changes) => {
   if (!chrome.runtime?.id) { watcher.disconnect(); return; } // the extension was updated: the new copy takes over
-  if (!document.documentElement) return;
-  const lostToolbar = ui && document.body && !ui.host.isConnected;
-  if ((lostToolbar || (document.documentElement.dataset.adaptai || '') !== wanted()) && repairs < 20) {
-    repairs++; // the limit stops an endless fight with a page that keeps removing us
-    if (lostToolbar) document.body.append(ui.host);
-    showFlags();
-    return;
-  }
-  if (focusOn && !focusRefresh && changes.some((c) => c.addedNodes.length)) {
+  onChanges(changes);
+});
+function onChanges(changes) {
+  const root = document.documentElement;
+  if (!root || !active) return;
+  if (ui && (!ui.host.isConnected || changes.some((c) => c.attributeName === 'open')) && mayRepair()) placeToolbar();
+  const lost = (root.dataset.adaptai || '') !== wanted() || Object.entries(sizes).some(([k, v]) => root.style.getPropertyValue(k) !== String(v));
+  if (lost && mayRepair()) { showFlags(); return; }
+  // Something new, or another article shown in place of the first
+  if (focusOn && !focusRefresh && changes.some((c) => c.addedNodes.length || (c.type === 'attributes' && c.target !== root && (c.target.matches(ARTICLES) || c.target.querySelector(ARTICLES))))) {
     focusRefresh = setTimeout(() => { focusRefresh = null; if (focusOn) markFocus(); }, 500);
   }
-  if (!themed() || isLoading()) return;
-  for (const { type, target, addedNodes } of changes) {
-    if (type === 'attributes') {
-      if (!changed.size) setTimeout(checkChanged, 200);
-      changed.add(target);
-    }
-    for (const n of addedNodes) if (n.nodeType === 1 && n.isConnected) markBackgrounds(n);
+  if (adapted && profile.cognitive.simplifyText && !plainTimer && changes.some((c) => c.addedNodes.length)) { // there may be new text to rewrite
+    plainTimer = setTimeout(() => { plainTimer = null; originals = originals.filter(({ el }) => el.isConnected); updateToolbar(); }, 500);
   }
-});
+  if (!themed() && !resized()) return;
+  const added = [];
+  for (const { type, target, addedNodes } of changes) {
+    if (type === 'attributes') { if (target !== root) later(target); continue; }
+    for (const n of addedNodes) {
+      if (n.nodeType === 3) { if (/\S/.test(n.data)) later(target); } // text put in a box that was empty
+      if (n.nodeType !== 1 || !n.isConnected || n.id === HOST_ID) continue;
+      if (n.matches('style, link[rel~="stylesheet"]')) { restyleSoon(); n.addEventListener('load', restyleSoon, { once: true }); } else added.push(n);
+    }
+  }
+  if (added.length) quietly(() => added.filter((n) => n.isConnected).forEach(measure));
+}
+// At most 20 repairs in 5 seconds: enough for any site, and it stops an endless fight with a page that keeps removing us.
+function mayRepair() {
+  const now = Date.now();
+  repairs = repairs.filter((time) => now - time < 5000);
+  return repairs.length < 20 && Boolean(repairs.push(now));
+}
+function later(el) {
+  if (!changed.size) setTimeout(checkChanged, 150);
+  changed.add(el);
+}
+function measure(top) {
+  const text = resized() && marks.markText(top);
+  const paint = themed() && !isLoading() && marks.markBackgrounds(top, pageColour());
+  if (text) { text.write(); text.fit(); }
+  if (paint) paint();
+}
 function checkChanged() {
   const list = [...changed].filter((el) => el.isConnected);
   changed = new Set();
-  if (!themed()) return;
-  if (list.length > 30 || list.some((el) => el.contains(document.body))) markBackgrounds(document.body);
-  else list.forEach(markBackgrounds);
+  if (!active || (!themed() && !resized())) return;
+  if (list.length > 30 || list.some((el) => el.contains(document.body))) { restyleSoon(); return; }
+  // Only colours are measured again: a size read now would include our own.
+  quietly(() => list.filter((el) => !list.some((other) => other !== el && other.contains(el))).forEach((el) => { if (themed()) marks.clear(el, ['data-adaptai-bg']); measure(el); }));
 }
+let plainTimer = null;
+let restyleTimer = null;
+function restyleSoon() { // for changes that can touch the whole page. A page that never stops changing is measured once a second at most
+  if (restyleTimer || isLoading()) return;
+  restyleTimer = setTimeout(() => { restyleTimer = null; if (active && flags.length) showFlags(); }, 1000);
+}
+let resizeTimer;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (active && resized()) showFlags(); makeRoom(); }, 300); });
+marks.whenComponent((root) => watcher.observe(root, WATCH));
 
 function applySettings() {
   const p = profile;
   flags = ['on'];
   sizes = {};
   if (focusOn) flags.push('focus');
-  if (p.visual.theme !== 'page') flags.push('themed', `theme-${p.visual.theme}`);
+  const theme = pageTheme ?? p.visual.theme;
+  if (theme !== 'page') flags.push('themed', `theme-${theme}`);
   if (p.visual.fontScale > 1) { flags.push('scale'); sizes['--adaptai-scale'] = p.visual.fontScale; }
   if (p.visual.lineHeight) { flags.push('lines'); sizes['--adaptai-lines'] = p.visual.lineHeight; }
   if (p.cognitive.dyslexicFont) flags.push('font');
   if (p.motor.targetExpansion) flags.push('targets');
   if (automatic && flags.filter((x) => x !== 'focus').length === 1) { flags = focusOn ? ['focus'] : []; adapted = false; automatic = false; } // nothing to change
-  showFlags();
+  keepPlace(showFlags);
   updateToolbar();
+  tellFrames();
 }
 
 function restoreText() {
   run++; // a rewrite still on its way is no longer wanted
-  for (const { el, nodes, dir, lang } of originals) {
-    el.replaceChildren(...nodes);
+  for (const { el, nodes, dir, lang, placed } of originals) {
+    if (el.textContent === placed) el.replaceChildren(...nodes); // otherwise the page has newer text, which stays
     for (const [name, value] of [['dir', dir], ['lang', lang]]) if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
   }
   originals = [];
 }
 
 function restorePage() {
-  restoreText();
+  starting = null;
+  rewriting = false;
+  pageTheme = null;
   adapted = false;
   automatic = false;
   flags = [];
   sizes = {};
-  showFlags();
+  ui?.answerConsent?.(false); // nothing may be sent after Restore
+  keepPlace(() => { restoreText(); showFlags(); });
   stopSpeech();
-  setFocus(false);
+  if (focusOn) setFocus(false);
   setStatus('');
   updateToolbar();
+  tellFrames();
 }
 
 const SETTINGS = ['extensionEnabled', 'autoAdapt', 'skipSites', 'userProfile', 'siteSettings', 'language'];
@@ -170,48 +256,78 @@ function adaptAutomatically() {
 }
 
 async function toggleAdapt() {
-  if (adapted) {
+  if (adapted || starting) {
     const wasAutomatic = automatic;
     dismissed = true;
     restorePage();
     if (wasAutomatic) setStatus(t('To always leave this site as it is, open the AdaptAI menu'), 6000);
     return;
   }
-  if (!(await loadSettings()).enabled) return;
+  const mine = starting = {};
+  const { enabled } = await loadSettings();
+  if (starting !== mine) return; // pressed again while waiting
+  starting = null;
+  if (!enabled) return;
   dismissed = false;
   adapted = true;
   applySettings();
   if (profile.cognitive.simplifyText) await rewritePage();
+  else if (flags.length === 1) { adapted = false; flags = []; showFlags(); updateToolbar(); setStatus(t('Nothing turned on yet'), 5000); }
 }
 
 // Sends page text to the AI, so it runs only when the reader presses Adapt or Plain language.
 async function rewritePage() {
-  const targets = getTargets();
-  const paragraphs = fitParagraphs(targets.map(textOf));
-  if (!paragraphs.length) { setStatus(t('No long paragraphs found to rewrite'), 4000); return; }
-  const thisRun = ++run;
+  if (rewriting) return;
+  rewriting = true;
+  try { await rewriteOnce(); } finally { rewriting = false; }
+}
+async function rewriteOnce() {
   const { language } = profile.cognitive;
+  if (originals.some((o) => o.language !== language)) restoreText(); // never rewrite a rewrite
+  // One part at a time, starting with what is on the screen
+  const all = getTargets();
+  const first = Math.max(all.findIndex((el) => el.getBoundingClientRect().bottom > 0), 0);
+  const targets = [...all.slice(first), ...all.slice(0, first)];
+  const paragraphs = fitParagraphs(targets.map(textOf));
+  if (!paragraphs.length) { setStatus(t('No long paragraphs found to rewrite'), 4000); updateToolbar(); return; }
+  const thisRun = ++run;
   const key = JSON.stringify([language, paragraphs]);
-  if (lastRewrite?.key !== key) {
+  if (!rewrites.has(key)) {
     setStatus(t('Rewriting in plain language'));
     const reply = await sendToAi({ action: 'rewrite', paragraphs, language });
     if (thisRun !== run) return;
     if (!reply.ok) { setStatus(`${t('Text not rewritten.')} ${t(reply.error)}`, 8000); return; }
-    lastRewrite = { key, paragraphs: reply.paragraphs };
+    if (rewrites.size > 20) rewrites.clear();
+    rewrites.set(key, reply.paragraphs);
   }
-  lastRewrite.paragraphs.forEach((text, i) => { if (text) replaceText(targets[i], text); });
-  setStatus(t('Rewritten by AI. Restore shows the original'), 6000);
+  // Only where the page still shows the text that was sent
+  const same = paragraphs.map((text, i) => targets[i].isConnected && textOf(targets[i]) === text);
+  if (!same.includes(true)) { setStatus(t('The page changed. Press Plain language again'), 6000); updateToolbar(); return; }
+  rewrites.get(key).forEach((text, i) => { if (text && same[i]) replaceText(targets[i], text); });
+  if (speech === 'playing' && targets.slice(0, paragraphs.length).includes(reading)) readAgain();
+  setStatus(getTargets().length ? t('This part is rewritten by AI. Press Plain language for the next part') : t('Rewritten by AI. Restore shows the original'), 8000);
   updateToolbar();
 }
 
 // A quick change for this page only. The settings page changes it for good.
 function setTheme(theme) {
+  pageTheme = theme;
   flags = flags.filter((f) => !f.startsWith('theme'));
   if (theme !== 'page') flags.push('themed', `theme-${theme}`);
   showFlags();
   updateToolbar();
+  tellFrames();
 }
 const currentTheme = () => flags.find((f) => f.startsWith('theme-'))?.slice(6) || 'page';
+
+// Frames show the same look as the page around them.
+const look = () => ({ flags: flags.filter((f) => f !== 'focus'), sizes });
+function tellFrames() { if (isTop && window.length) send({ action: 'look', look: look() }); }
+function follow(given) {
+  if (!given || innerWidth < 200 || innerHeight < 80) return; // adverts and trackers
+  ({ flags, sizes } = given);
+  showFlags();
+}
 
 // Never rejects: { ok: true, ... } or { ok: false, error }.
 async function send(message) {
@@ -219,11 +335,20 @@ async function send(message) {
   catch { return { ok: false, error: 'AdaptAI was updated. Reload this page to use it' }; }
 }
 
-// Text from a page with a password or card form is never sent, whatever the reader pressed.
-const isPrivatePage = () => [...document.querySelectorAll('input[type="password"], input[autocomplete^="cc-"]')].some(isVisible);
+// Text from a page with a password or card form is never sent, whatever the reader pressed. That includes a password
+// shown as plain text, and fields inside web components.
+const PRIVATE = 'input[type="password"], input[autocomplete*="cc-" i], input[autocomplete*="password" i], input[autocomplete~="one-time-code" i]' + ['passw', 'cardnumber', 'card-number', 'card_number', 'cvv', 'cvc'].map((w) => `, input[name*="${w}" i], input[id*="${w}" i]`).join('');
+function hasPrivateField(root = document) {
+  if ([...root.querySelectorAll(PRIVATE)].some(isVisible)) return true;
+  return [...root.querySelectorAll('*')].some((el) => {
+    const inside = el.localName.includes('-') ? chrome.dom?.openOrClosedShadowRoot(el) : el.shadowRoot;
+    return Boolean(inside) && el.id !== HOST_ID && hasPrivateField(inside);
+  });
+}
+self.adaptaiIsPrivate = () => innerWidth > 9 && innerHeight > 9 && hasPrivateField(); // the background asks this in every frame
 
 async function sendToAi(message) {
-  if (isPrivatePage()) return { ok: false, error: 'This page has a sign-in or payment form, so its text was not sent' };
+  if (hasPrivateField() || (window.length && (await send({ action: 'check_frames' })).private !== false)) return { ok: false, error: 'This page has a sign-in or payment form, so its text was not sent' };
   let reply = await send(message);
   if (reply.error === 'AI_CONSENT') {
     if (!await askConsent()) return { ok: false, error: 'Nothing was sent' };
@@ -231,18 +356,29 @@ async function sendToAi(message) {
   }
   return reply;
 }
+// Focus goes back to where it was. When that is gone, to the button that is always there.
+function moveTo(el) {
+  el?.focus();
+  if (ui && (!el || ui.shadow.activeElement !== el)) ui.adapt.focus();
+}
 // Shown once, before anything is sent. Closing it or doing nothing means no.
+let consentAsked = null; // two presses share one question
 function askConsent() {
+  consentAsked ??= showConsent().finally(() => { consentAsked = null; });
+  return consentAsked;
+}
+function showConsent() {
+  const before = ui.shadow.activeElement;
   ui.consent.hidden = false;
   setStatus('');
   ui.consent.focus(); // not a button, so a stray Enter cannot agree
+  ui.consent.scrollTop = 0;
   return new Promise((resolve) => {
     const answer = async (yes) => {
       if (yes) await chrome.storage.local.set({ aiConsent: { version: AI_CONSENT_VERSION, date: new Date().toISOString() } });
-      if (ui) ui.consent.hidden = true;
+      if (ui) { ui.consent.hidden = true; moveTo(before); }
       resolve(yes);
     };
-    ui.answerConsent?.(false); // an earlier question that was never answered
     ui.answerConsent = (yes) => { ui.answerConsent = null; answer(yes); };
   });
 }
@@ -250,60 +386,109 @@ function askConsent() {
 // ---------------------------------------------------------------
 // Finding the article, and focus mode
 // ---------------------------------------------------------------
-const BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, dt, dd, figcaption';
-const paragraphText = (el) => [...el.querySelectorAll('p')].reduce((n, p) => n + p.textContent.length, 0);
+const BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, dt, dd, figcaption, td, th';
+const ARTICLES = 'article, main, [role="main"]';
+const NOT_TEXT = 'script, style, noscript, template';
+const NOT_READ = `${NOT_TEXT}, svg, nav, footer, aside, button, select, textarea, [role="navigation"], [aria-hidden="true"], [contenteditable]:not([contenteditable="false"]), [data-adaptai-hide]`;
 
-// The element that holds the article, or null when the page does not have one.
-function findArticle() {
-  const options = [...document.querySelectorAll('article, main, [role="main"]')].map((el) => [el, paragraphText(el)]);
-  const [best] = options.sort((a, b) => b[1] - a[1]);
-  if (!best || best[1] < 400) return null;
-  // Prefer the smallest one that still holds nearly all of the text.
-  return options.filter(([, n]) => n >= best[1] * 0.9).at(-1)[0];
+// The block a piece of text belongs to: a paragraph, a list item, a table cell, or a plain box with text in it.
+function blockOf(el) {
+  while (el.parentElement && /^(inline|contents|ruby)/.test(getComputedStyle(el).display)) el = el.parentElement;
+  return el;
 }
-function getReadable(limit = Infinity) {
-  const found = [];
-  for (const el of (findArticle() || document.body).querySelectorAll(BLOCKS)) {
-    if (found.length >= limit) break;
-    if (el.closest('nav, footer, aside, [aria-hidden="true"], [data-adaptai-hide]') || el.querySelector(BLOCKS)) continue;
-    if (el.textContent.trim().length > 1 && isVisible(el)) found.push(el);
+function isReadable(el, chosen) { // text the reader selected is read wherever it is
+  if (!isVisible(el) || el.closest(NOT_TEXT)) return false;
+  const skip = !chosen && el.closest(NOT_READ);
+  return !skip || (skip.localName === 'button' && Boolean(skip.closest('h1, h2, h3, h4, h5, h6'))); // headings that open and close
+}
+// Every block with text of its own, in reading order, and how long that text is.
+function textBlocks(root, range) {
+  const blocks = new Map(), known = new Map();
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, parent = node.parentElement;
+    if (!/\S/.test(node.data) || (range && !range.intersectsNode(node))) continue;
+    if (!known.has(parent)) known.set(parent, isReadable(parent, range) ? blockOf(parent) : null);
+    const el = known.get(parent);
+    if (el) blocks.set(el, (blocks.get(el) || 0) + node.data.trim().length);
   }
-  return found;
+  if (range) return blocks;
+  for (const [el, length] of blocks) { // boxes that hold only links are menus
+    if (length < 2) blocks.delete(el);
+    else if (!el.matches(BLOCKS) && (el.closest('a') || [...el.querySelectorAll('a')].reduce((n, link) => n + link.textContent.trim().length, 0) >= length)) blocks.delete(el);
+  }
+  return blocks;
+}
+
+// The element that holds the article, or all the articles of a page with several. Null when there is none.
+function findArticle(blocks = textBlocks(document.body)) {
+  const sizes = new Map();
+  let total = 0;
+  const count = (el, length) => { for (let box = el.closest(ARTICLES); box; box = box.parentElement?.closest(ARTICLES)) sizes.set(box, (sizes.get(box) || 0) + length); };
+  for (const [el, length] of blocks) count(el, length);
+  const most = Math.max(0, ...sizes.values());
+  if (most < 400) return null;
+  const big = [...sizes].filter(([, n]) => n >= most * 0.2).map(([el]) => el);
+  let found = big[0];
+  while (!big.every((el) => found.contains(el))) found = found.parentElement;
+  for (const [el, length] of blocks) if (found.contains(el)) total += length;
+  // Prefer the smallest one that still holds nearly all of the text.
+  return big.filter((el) => sizes.get(el) >= total * 0.9).at(-1) || found;
+}
+function getReadable() {
+  const blocks = textBlocks(document.body);
+  const article = findArticle(blocks);
+  return [...blocks.keys()].filter((el) => !article || article.contains(el));
 }
 
 let focusOn = false;
 let focusBlocks = [];
+let focused = null;  // the paragraph in focus
 let focusTimer;
+let focusHeld = 0;   // until then the paragraph chosen with a key stays, whatever scrolls or passes under the pointer
 const CLUTTER = 'aside, nav, [role="complementary"], [role="navigation"], [role="banner"], ins.adsbygoogle, iframe[id*="google_ads"], [id^="div-gpt-ad"], [class~="ad"], [class~="ads"], [class~="advert"]';
+const DIALOGS = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
 
+function clearFocus() {
+  for (const name of ['hide', 'dim']) document.querySelectorAll(`[data-adaptai-${name}]`).forEach((el) => el.removeAttribute(`data-adaptai-${name}`));
+}
 function setFocus(on) {
   focusOn = on;
-  for (const name of ['hide', 'dim']) document.querySelectorAll(`[data-adaptai-${name}]`).forEach((el) => el.removeAttribute(`data-adaptai-${name}`));
+  clearFocus();
   focusBlocks = [];
+  focused = null;
   flags = flags.filter((f) => f !== 'focus');
   if (on) {
     markFocus();
     flags.push('focus');
   }
-  showFlags();
+  const root = document.documentElement;
+  quietly(() => { if (flags.length) root.dataset.adaptai = wanted(); else delete root.dataset.adaptai; });
   updateToolbar();
 }
 function markFocus() {
+  clearFocus(); // the page may have changed: measure it as it is without focus
   const article = findArticle();
+  const hide = (el) => {
+    // A dialog the site opens must stay usable, and so must anything around the article.
+    if (el.id === HOST_ID || el.contains(article) || el.matches(`script, style, link, ${DIALOGS}`) || el.closest(DIALOGS) || [...el.querySelectorAll(DIALOGS)].some(isVisible)) return;
+    el.setAttribute('data-adaptai-hide', '');
+  };
   if (article) {
     // Everything beside the article, at each level up to the page itself.
     for (let el = article; el && el !== document.body; el = el.parentElement) {
-      for (const other of el.parentElement?.children || []) {
-        if (other !== el && other.id !== HOST_ID && !other.matches('script, style, link, dialog')) other.setAttribute('data-adaptai-hide', '');
-      }
+      for (const other of el.parentElement?.children || []) if (other !== el) hide(other);
     }
-    article.querySelectorAll(CLUTTER).forEach((el) => el.setAttribute('data-adaptai-hide', ''));
+    article.querySelectorAll(CLUTTER).forEach(hide);
   }
   focusBlocks = getReadable();
-  focusOnMiddle();
+  if (speech === 'playing' && focusBlocks.includes(reading)) focusBlock(reading);
+  else if (focusBlocks.includes(focused)) focusBlock(focused);
+  else focusOnMiddle();
 }
 function focusBlock(current) {
-  for (const el of focusBlocks) el.toggleAttribute('data-adaptai-dim', el !== current);
+  focused = current;
+  for (const el of focusBlocks) el.toggleAttribute('data-adaptai-dim', el !== current && !el.contains(current));
 }
 // The paragraph nearest the middle of the window. Works with a mouse wheel, a keyboard or touch.
 function focusOnMiddle() {
@@ -312,35 +497,55 @@ function focusOnMiddle() {
   for (const el of focusBlocks) {
     const { top, bottom } = el.getBoundingClientRect();
     const d = top > middle ? top - middle : bottom < middle ? middle - bottom : 0;
-    if (d < distance) { best = el; distance = d; }
+    if (d < distance || (d === distance && best.contains(el))) { best = el; distance = d; } // the inner one, of two inside each other
   }
   focusBlock(best);
 }
-window.addEventListener('scroll', () => {
-  if (!focusOn || speech === 'playing' || focusTimer) return;
-  focusTimer = setTimeout(() => { focusTimer = null; if (focusOn) focusOnMiddle(); }, 80);
-}, { passive: true });
-document.addEventListener('pointerover', (e) => {
-  if (!focusOn || speech === 'playing') return;
-  const el = focusBlocks.find((b) => b.contains(e.target));
-  if (el) focusBlock(el);
-}, { passive: true });
+const showBlock = (el) => el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+const mayMoveFocus = () => focusOn && speech !== 'playing' && Date.now() > focusHeld;
+// Capture: many sites scroll a box inside the page, not the page itself.
+document.addEventListener('scroll', () => {
+  if (!mayMoveFocus() || focusTimer) return;
+  focusTimer = setTimeout(() => { focusTimer = null; if (mayMoveFocus()) focusOnMiddle(); }, 80);
+}, { passive: true, capture: true });
+for (const type of ['pointerover', 'focusin']) {
+  document.addEventListener(type, (e) => {
+    if (!mayMoveFocus()) return;
+    const el = focusBlocks.findLast((b) => b.contains(e.target));
+    if (el) focusBlock(el);
+  }, { passive: true });
+}
+// Scrolling cannot reach every paragraph of a short page, so the keyboard can also step through them.
+document.addEventListener('keydown', (e) => {
+  if (!focusOn || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  if (e.target.closest?.('input, select, textarea') || e.target.isContentEditable || ui?.shadow.activeElement === ui?.input) return;
+  const next = focusBlocks.filter((el) => el.isConnected)[focusBlocks.indexOf(focused) + (e.key === 'ArrowDown' ? 1 : -1)];
+  e.preventDefault();
+  if (!next) return;
+  focusHeld = Date.now() + 1000;
+  focusBlock(next);
+  showBlock(next);
+}, { capture: true }); // the toolbar keeps its own keys from the page, and the reader may still be on its Focus button
 
 // ---------------------------------------------------------------
 // Reading aloud, with the current word highlighted
 // ---------------------------------------------------------------
 let speech = 'idle'; // idle | playing | paused
+let reading = null;  // the block being read
+let readAgain = null;
 let speechRun = 0;   // goes up when reading stops, so late events from the old run are ignored
 function setSpeech(state) { speech = state; updateToolbar(); }
 
-// The text of an element (or the selected part of it), and a way back from a position in it to the page.
+// The text of a block (or the selected part of it), and a way back from a position in it to the page.
+// Blocks inside it are read on their own, so they are left out.
 function mapText(container, selection) {
   const parts = [];
   let text = '';
-  const walk = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const walk = document.createTreeWalker(container, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   while (walk.nextNode()) {
     const node = walk.currentNode;
-    if (node.parentElement.closest('script, style, noscript') || (selection && !selection.intersectsNode(node))) continue;
+    if (node.nodeType === 1) { if (node.localName === 'br' && text) text += ' '; continue; }
+    if ((selection && !selection.intersectsNode(node)) || !isReadable(node.parentElement, selection) || blockOf(node.parentElement) !== container) continue;
     const from = selection && node === selection.startContainer ? selection.startOffset : 0;
     const to = selection && node === selection.endContainer ? selection.endOffset : node.length;
     if (to <= from) continue;
@@ -349,7 +554,7 @@ function mapText(container, selection) {
   }
   const place = (i, isEnd) => {
     const p = parts.find((x) => (isEnd ? i <= x.end : i < x.end)) || parts.at(-1);
-    return [p.node, Math.min(p.from + i - p.start, p.node.length)];
+    return [p.node, Math.min(p.from + Math.max(i - p.start, 0), p.node.length)];
   };
   return {
     text,
@@ -366,9 +571,11 @@ function highlight(name, range) {
   if (range) CSS.highlights.set(name, new Highlight(range)); else CSS.highlights.delete(name);
 }
 
-function stopSpeech() {
+// Every tab shares one voice, so this page may silence it only while it is the one reading.
+function stopSpeech(ours = speech !== 'idle') {
   speechRun++;
-  window.speechSynthesis?.cancel();
+  if (ours) window.speechSynthesis?.cancel();
+  reading = null;
   highlight('adaptai-line');
   highlight('adaptai-word');
   setSpeech('idle');
@@ -388,28 +595,35 @@ async function toggleSpeech() {
   if (speech === 'paused') { synth.resume(); setSpeech('playing'); return; }
 
   const selection = window.getSelection();
-  const range = selection.rangeCount && selection.toString().trim() ? selection.getRangeAt(0) : null;
+  const range = selection.rangeCount && selection.toString().trim() ? selection.getRangeAt(0).cloneRange() : null;
   const around = range && (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement);
   // Start from the paragraph on screen, not from the top of a page that is already half read.
-  let blocks = range ? [around] : getReadable();
+  let blocks = range ? [...textBlocks(blockOf(around), range).keys()] : getReadable();
   if (!range) {
-    const first = blocks.findIndex((el) => el.getBoundingClientRect().bottom > 0);
+    // A box around other blocks is always partly on screen, so it does not count as the first one.
+    const first = blocks.findIndex((el, i) => el.getBoundingClientRect().bottom > 0 && !el.contains(blocks[i + 1] || null) && !el.contains(blocks[i - 1] || null));
     blocks = blocks.slice(Math.max(first, 0));
   }
-  const items = blocks.map((el) => ({ el, map: mapText(el, range) })).filter(({ map }) => map.text.trim());
-  if (!items.length) { setStatus(t('No text found to read'), 4000); return; }
+  if (!blocks.length) { setStatus(t('No text found to read'), 4000); return; }
 
   await loadSettings();
   synth.cancel();
-  const thisRun = ++speechRun;
   setSpeech('playing');
-  const speakNext = (i) => {
+  const speakNext = (i, thisRun) => {
     if (thisRun !== speechRun) return;
-    if (i === items.length) { stopSpeech(); return; }
-    const { el, map } = items[i];
+    // Read from the page as it is now: it may have changed since Listen was pressed.
+    let el, map;
+    for (; i < blocks.length; i++) {
+      el = blocks[i];
+      map = el.isConnected && mapText(el, range);
+      if (map && map.text.trim()) break;
+    }
+    if (i === blocks.length) { stopSpeech(); return; }
+    reading = el;
+    readAgain = () => { const next = ++speechRun; synth.cancel(); speakNext(i, next); }; // its text was replaced
     const u = new SpeechSynthesisUtterance(map.text);
     u.rate = profile.audio.speechRate;
-    u.lang = el.closest('[lang]')?.lang || document.documentElement.lang || navigator.language;
+    u.lang = el.closest('[lang]')?.lang || navigator.language;
     u.voice = pickVoice(u.lang);
     u.onstart = () => {
       if (thisRun !== speechRun) return;
@@ -417,7 +631,7 @@ async function toggleSpeech() {
       if (focusOn) focusBlock(el);
       const { top, bottom } = el.getBoundingClientRect();
       if (top < 0 || bottom > window.innerHeight - 100) {
-        el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        showBlock(el);
       }
     };
     u.onboundary = (e) => {
@@ -425,13 +639,18 @@ async function toggleSpeech() {
       const length = e.charLength || map.text.slice(e.charIndex).match(/^\S*/)[0].length;
       if (length) highlight('adaptai-word', map.range(e.charIndex, e.charIndex + length));
     };
-    u.onend = () => { highlight('adaptai-word'); speakNext(i + 1); };
-    u.onerror = () => { if (thisRun === speechRun) { stopSpeech(); setStatus(t('This browser has no voice for this language'), 5000); } };
+    u.onend = () => { highlight('adaptai-word'); speakNext(i + 1, thisRun); };
+    u.onerror = (e) => {
+      if (thisRun !== speechRun) return;
+      const taken = ['interrupted', 'canceled'].includes(e.error); // another tab started reading
+      stopSpeech(!taken);
+      if (!taken) setStatus(t('This browser has no voice for this language'), 5000);
+    };
     synth.speak(u);
   };
-  speakNext(0);
+  speakNext(0, ++speechRun);
 }
-window.addEventListener('pagehide', () => window.speechSynthesis?.cancel());
+window.addEventListener('pagehide', () => { if (speech !== 'idle') stopSpeech(); });
 
 // ---------------------------------------------------------------
 // Explaining a selected word
@@ -441,27 +660,47 @@ function selectedWord() {
   if (!profile.tools.explain || !ui) return null;
   const selection = window.getSelection();
   const word = selection.toString().trim();
+  // Words the reader is typing are never offered. Fields hide their selection, so ask which one is in use.
+  if (document.activeElement?.matches('input, textarea') || selection.anchorNode?.parentElement?.isContentEditable) return null;
   if (!word || word.length > 40 || word.split(/\s+/).length > 3 || !/\p{L}/u.test(word)) return null;
   const at = selection.anchorNode?.nodeType === 1 ? selection.anchorNode : selection.anchorNode?.parentElement;
-  if (!at || at.closest('input, textarea, [contenteditable="true"]') || at.closest(`#${HOST_ID}`)) return null;
-  const block = at.closest(`${BLOCKS}, td, th, div`) || at;
-  return { word, sentence: textOf(block).slice(0, 600), rect: selection.getRangeAt(0).getBoundingClientRect() };
+  if (!at || at.isContentEditable || at.closest(`#${HOST_ID}`)) return null;
+  return { word, sentence: sentenceAround(blockOf(at), selection.getRangeAt(0)), rect: selection.getRangeAt(0).getBoundingClientRect() };
+}
+// Only the sentence with the word in it is sent, not the whole paragraph.
+function sentenceAround(block, range) {
+  const before = document.createRange();
+  before.setStart(block, 0);
+  before.setEnd(range.startContainer, range.startOffset);
+  const at = before.toString().length;
+  const found = [...new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(block.textContent)].findLast((s) => s.index <= at);
+  return (found?.segment || range.toString()).trim().replace(/\s+/g, ' ').slice(0, 600);
 }
 document.addEventListener('selectionchange', () => {
+  offerExplain();
+  if (ui && !ui.panel.hidden && window.getSelection().toString().trim()) quote(window.getSelection().toString().trim());
+});
+document.addEventListener('scroll', () => { if (ui && !ui.explain.hidden) { ui.explain.hidden = true; offerExplain(); } }, { passive: true, capture: true });
+function offerExplain() {
   clearTimeout(explainTimer);
   explainTimer = setTimeout(() => {
-    if (!ui || !ui.explainCard.hidden) return;
+    if (!ui) return;
     const found = selectedWord();
-    ui.explain.hidden = !found;
-    if (found) placeNear(ui.explain, found.rect);
+    ui.explain.hidden = !found || (!ui.explainCard.hidden && ui.explainWord.textContent === found.word);
+    if (!ui.explain.hidden) placeNear(ui.explain, found.rect);
   }, 300);
-});
-function placeNear(el, rect) {
-  el.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 340))}px`;
-  const below = rect.bottom + 8;
-  if (below > window.innerHeight - 220) { el.style.top = 'auto'; el.style.bottom = `${window.innerHeight - rect.top + 8}px`; }
-  else { el.style.bottom = 'auto'; el.style.top = `${below}px`; }
 }
+// Below the word, or above it where there is more room. Never taller than that room: it scrolls inside.
+function placeNear(el, rect) {
+  const size = toolbarSize();
+  const below = innerHeight - rect.bottom - 16, above = rect.top - 16;
+  const up = below < 220 && above > below;
+  el.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - 340 * size)) / size}px`;
+  el.style.top = up ? 'auto' : `${Math.max(rect.bottom + 8, 8) / size}px`;
+  el.style.bottom = up ? `${(innerHeight - rect.top + 8) / size}px` : 'auto';
+  el.style.maxHeight = `${Math.max(up ? above : below, 44) / size}px`;
+}
+const toolbarSize = () => Math.min(profile.visual.fontScale, 1.4); // the toolbar must be readable too
 async function explainWord() {
   const found = selectedWord();
   if (!found) return;
@@ -472,7 +711,7 @@ async function explainWord() {
   placeNear(ui.explainCard, found.rect);
   ui.explainClose.focus();
   const reply = await sendToAi({ action: 'explain', word: found.word, sentence: found.sentence, language: profile.cognitive.language });
-  if (ui) ui.explainText.textContent = reply.ok ? reply.text : t(reply.error);
+  if (ui && ui.explainWord.textContent === found.word) ui.explainText.textContent = reply.ok ? reply.text : t(reply.error); // not a later word
 }
 
 // ---------------------------------------------------------------
@@ -495,18 +734,20 @@ const WIDGET_CSS = `
 @media (prefers-color-scheme: dark) { :host { --surface: #1c1f26; --raised: #272b34; --ink: #eef0f4; --ink-2: #b4bac6; --line: rgba(238,240,244,.14); --edge: #7b8495; --accent: #a9bdf7; --on-accent: #14161b; } }
 * { box-sizing: border-box; margin: 0; font: inherit; letter-spacing: normal; }
 [hidden] { display: none !important; }
+@media print { .wrap, .pop { display: none !important; } }
+.wrap, .pop { direction: ltr; }
 .wrap { zoom: var(--size, 1); position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw / var(--size, 1) - 32px); font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); text-align: left; }
 .bar, .panel, .status, .card, .themes { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(10,14,24,.16); }
 .bar { flex-wrap: wrap; justify-content: flex-end; display: flex; gap: 4px; padding: 4px; border-radius: 12px; }
 button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; transition: background-color .12s ease-out; }
 button:hover { background: var(--raised); }
 button:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
-button[aria-pressed="true"] { background: var(--mark); color: #172033; }
+button[aria-pressed="true"], .main.on { background: var(--mark); color: #172033; }
 button:disabled { opacity: .5; cursor: default; }
 svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .main { font-weight: 700; }
 .status { padding: 8px 12px; border-radius: 8px; font-size: 14px; max-width: 320px; }
-.tip { display: grid; gap: 12px; justify-items: start; padding: 16px; border-radius: 12px; width: 320px; max-width: 100%; background: var(--mark); color: #172033; box-shadow: 0 4px 16px rgba(10,14,24,.24); }
+.tip { max-height: calc(100vh / var(--size, 1) - 96px); overflow-y: auto; display: grid; gap: 12px; justify-items: start; padding: 16px; border-radius: 12px; width: 320px; max-width: 100%; background: var(--mark); color: #172033; box-shadow: 0 4px 16px rgba(10,14,24,.24); }
 .tip button { background: #172033; color: #fff; }
 .tip button:hover { background: #172033; }
 .tip button:focus-visible { outline-color: #172033; outline-offset: 2px; }
@@ -521,26 +762,28 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 .a { white-space: pre-wrap; overflow-wrap: anywhere; }
 .a.wait, .a.err { color: var(--ink-2); }
 .foot { padding: 12px; border-top: 1px solid var(--line); }
-.quote { margin-bottom: 8px; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.quote { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
 .quote mark { background: var(--mark); color: #172033; padding: 0 2px; }
 .row { display: flex; gap: 8px; align-items: flex-end; }
 textarea { flex: 1; min-height: 40px; max-height: 120px; padding: 8px 12px; resize: none; border: 1px solid var(--edge); border-radius: 8px; background: transparent; color: var(--ink); field-sizing: content; }
 textarea::placeholder { color: var(--ink-2); opacity: 1; }
 .go { background: var(--accent); color: var(--on-accent); }
 .go:hover { background: var(--accent); opacity: .9; }
-.themes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px; border-radius: 12px; }
+.bar { position: relative; }
+.themes { position: absolute; right: 0; bottom: calc(100% + 8px); max-height: calc(100vh / var(--size, 1) - 96px); overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px; border-radius: 12px; }
 .themes button { justify-content: flex-start; }
 .swatch { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--edge); border-radius: 6px; font-weight: 700; font-size: 14px; }
-.pop { position: fixed; z-index: 2147483647; font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); }
+.pop { zoom: var(--size, 1); position: fixed; z-index: 2147483647; font: 400 15px/1.5 'AdaptAI Atkinson', system-ui, sans-serif; color: var(--ink); }
 #explain-btn { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 2px 8px rgba(10,14,24,.3); }
-.card { width: 320px; max-width: calc(100vw - 16px); padding: 8px 8px 16px 16px; border-radius: 12px; text-align: left; }
-.consent { display: grid; gap: 8px; width: 360px; padding: 16px; }
+.pop.card { overflow-y: auto; }
+.card { width: 320px; max-width: calc(100vw / var(--size, 1) - 16px); padding: 8px 8px 16px 16px; border-radius: 12px; text-align: left; }
+.consent { max-height: calc(100vh / var(--size, 1) - 96px); overflow-y: auto; display: grid; gap: 8px; width: 360px; padding: 16px; }
 .consent:focus { outline: none; }
 .consent a { color: var(--accent); }
 .consent div { justify-content: flex-start; margin-top: 4px; }
 .consent .yes { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .consent .no { border: 1px solid var(--edge); }
-.bar.small > :not(#adapt-btn, #size-btn) { display: none; }
+.bar.small > :not(#adapt-btn, #size-btn, .reading) { display: none; }
 .card div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card b { font-weight: 700; overflow-wrap: anywhere; }
 .card p { white-space: pre-wrap; padding-right: 8px; }
@@ -554,12 +797,13 @@ let asking = false;
 let statusTimer;
 
 function mountToolbar() {
-  if (ui || !document.body) return;
+  if (ui || !document.body || !isTop) return;
   document.getElementById(HOST_ID)?.remove(); // left behind by an older copy of the extension
   const host = document.createElement('div');
   host.id = HOST_ID;
-  host.style.cssText = 'all: initial !important;';
-  const shadow = host.attachShadow({ mode: 'open' });
+  host.style.cssText = 'all: initial !important; position: fixed !important; width: 0 !important; height: 0 !important;';
+  // Closed, so a website cannot press Agree or Ask, or read the answers. Automated tests need it open.
+  const shadow = host.attachShadow({ mode: navigator.webdriver ? 'open' : 'closed' });
   shadow.innerHTML = `<style>${WIDGET_CSS}</style>
     <div class="wrap">
       <section class="panel" id="panel" role="dialog" aria-label="Reading assistant" hidden>
@@ -573,30 +817,30 @@ function mountToolbar() {
             </div></div>
         </div>
         <div class="foot">
-          <p class="quote" id="quote" hidden>About <mark></mark></p>
+          <p class="quote" id="quote" hidden><span>About <mark></mark></span><button class="icon" id="quote-x" aria-label="Forget the selected text">${ICONS.close}</button></p>
           <div class="row">
-            <textarea id="adaptai-assistant-input" rows="1" aria-label="Your question" placeholder="Your question"></textarea>
+            <textarea id="adaptai-assistant-input" rows="1" maxlength="${MAX_ASK}" aria-label="Your question" placeholder="Your question"></textarea>
             <button class="icon go" id="adaptai-assistant-send" aria-label="Send">${ICONS.send}</button>
           </div>
         </div>
       </section>
       <section class="tip" id="tip" aria-label="How to use AdaptAI" hidden><p id="tip-text"></p><button id="tip-close">Got it</button></section>
-      <section class="card consent" id="consent" role="alertdialog" aria-labelledby="consent-title" tabindex="-1" hidden>
+      <section class="card consent" id="consent" role="alertdialog" aria-labelledby="consent-title" aria-describedby="consent-1 consent-2" tabindex="-1" hidden>
         <b id="consent-title">Send text from pages to an AI service?</b>
-        <p>To rewrite, explain or answer, the text you ask about goes to the AdaptAI server, then to Google Gemini or Groq. They may process it in other countries.</p>
-        <p>It happens only when you press Plain language, Explain or Ask, or Adapt with plain language on. Do not use it on private pages. You can turn it off in settings.</p>
+        <p id="consent-1">To rewrite, explain or answer, the text you ask about goes to the AdaptAI server, then to Google Gemini or Groq. They may process it in other countries.</p>
+        <p id="consent-2">It happens only when you press Plain language, Explain or Ask, or Adapt with plain language on. Do not use it on private pages. You can turn it off in settings.</p>
         <a href="https://arrinpaul.github.io/AdaptAI/privacy" target="_blank" rel="noopener">Privacy policy</a>
         <div><button class="yes" id="consent-yes">Agree</button><button class="no" id="consent-no">Not now</button></div>
       </section>
       <div class="status" id="status" role="status" hidden></div>
-      <div class="themes" id="themes" role="group" aria-label="Colours for this page" hidden>${THEMES.map((name) => `<button data-theme="${name}"><span class="swatch" aria-hidden="true">Aa</span>${THEME_NAMES[name]}</button>`).join('')}</div>
       <div class="bar" role="toolbar" aria-label="AdaptAI">
-        <button class="main" id="adapt-btn" aria-pressed="false">Adapt</button>
+        <button class="main" id="adapt-btn">Adapt</button>
         <button id="plain-btn" hidden>Plain language</button>
         <button id="listen-btn" aria-label="Listen">${ICONS.listen}<span class="label">Listen</span></button>
         <button class="icon" id="stop-btn" aria-label="Stop" hidden>${ICONS.stop}</button>
         <button id="focus-btn" aria-label="Focus" aria-pressed="false">${ICONS.focus}<span class="label">Focus</span></button>
         <button id="theme-btn" aria-label="Colours" aria-expanded="false">${ICONS.contrast}<span class="label">Colours</span></button>
+        <div class="themes" id="themes" role="group" aria-label="Colours for this page" hidden>${THEMES.map((name) => `<button data-theme="${name}"><span class="swatch" aria-hidden="true">Aa</span>${THEME_NAMES[name]}</button>`).join('')}</div>
         <button id="assistant-btn" aria-label="Ask" aria-expanded="false">${ICONS.ask}<span class="label">Ask</span></button>
         <button class="icon" id="size-btn" aria-label="Make the toolbar smaller">${ICONS.shrink}</button>
       </div>
@@ -605,7 +849,6 @@ function mountToolbar() {
     <section class="pop card" id="explain-card" aria-label="Meaning" hidden><div><b id="explain-word"></b><button class="icon" id="explain-close" aria-label="Close">${ICONS.close}</button></div><p id="explain-text" aria-live="polite" dir="auto"></p></section>`;
   const SWATCHES = { page: 'transparent;color:inherit', dark: '#09090b;color:#f4f4f5', light: '#fff;color:#09090b', cream: '#fbf3e0;color:#2b2620', blue: '#e3eefb;color:#16243a', green: '#e2f1e4;color:#17291b', yellow: '#000;color:#ffe600' };
   shadow.querySelectorAll('[data-theme]').forEach((b) => { b.firstElementChild.style.cssText = `background:${SWATCHES[b.dataset.theme]}`; });
-  document.body.append(host);
   const $ = (id) => shadow.getElementById(id);
   ui = {
     host, panel: $('panel'), log: $('log'), intro: $('intro'), quote: $('quote'), status: $('status'),
@@ -615,6 +858,7 @@ function mountToolbar() {
     explain: $('explain-btn'), explainCard: $('explain-card'), explainWord: $('explain-word'), explainText: $('explain-text'), explainClose: $('explain-close'), listen: $('listen-btn'), assistant: $('assistant-btn'),
     input: $('adaptai-assistant-input'), send: $('adaptai-assistant-send'),
   };
+  placeToolbar();
   ui.adapt.addEventListener('click', toggleAdapt);
   ui.plain.addEventListener('click', rewritePage);
   $('tip-close').addEventListener('click', () => { chrome.storage.local.remove('showTip'); ui.tip.hidden = true; ui.adapt.focus(); });
@@ -632,22 +876,25 @@ function mountToolbar() {
     showSize(small);
     chrome.storage.local.set({ toolbarSmall: small });
   });
-  chrome.storage.local.get('toolbarSmall').then(({ toolbarSmall }) => { if (toolbarSmall && ui) showSize(true); });
+  chrome.storage.local.get('toolbarSmall').then(({ toolbarSmall }) => { if ((toolbarSmall ?? innerHeight < 400) && ui) showSize(true); makeRoom(); });
   ui.stop.addEventListener('click', () => { stopSpeech(); ui.listen.focus(); });
   ui.focus.addEventListener('click', () => {
     setFocus(!focusOn);
-    setStatus(focusOn ? t('Scroll, or point at a paragraph, to move the focus') : '', 5000);
+    setStatus(focusOn ? t('Scroll, point at a paragraph, or press Alt and an up or down arrow, to move the focus') : '', 5000);
   });
   const toggleThemes = () => {
     ui.themes.hidden = !ui.themes.hidden;
     ui.theme.setAttribute('aria-expanded', String(!ui.themes.hidden));
   };
   ui.theme.addEventListener('click', toggleThemes);
+  ui.toggleThemes = toggleThemes;
   ui.themes.addEventListener('click', (e) => { const b = e.target.closest('[data-theme]'); if (b) setTheme(b.dataset.theme); });
   ui.explain.addEventListener('mousedown', (e) => e.preventDefault()); // keeps the word selected
   ui.explain.addEventListener('click', explainWord);
-  ui.explainClose.addEventListener('click', () => { ui.explainCard.hidden = true; });
+  const closeCard = () => { ui.explainCard.hidden = true; moveTo(ui.assistant); };
+  ui.explainClose.addEventListener('click', closeCard);
   ui.assistant.addEventListener('click', toggleAssistant);
+  $('quote-x').addEventListener('click', () => { quote(''); ui.input.focus(); });
   $('close-btn').addEventListener('click', toggleAssistant);
   ui.send.addEventListener('click', () => ask(ui.input.value));
   ui.intro.addEventListener('click', (e) => { const b = e.target.closest('[data-ask]'); if (b) ask(t(b.dataset.ask)); });
@@ -656,39 +903,68 @@ function mountToolbar() {
   shadow.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (!ui.consent.hidden) ui.answerConsent?.(false);
-      else if (!ui.explainCard.hidden) ui.explainCard.hidden = true;
+      else if (!ui.explainCard.hidden) closeCard();
       else if (!ui.themes.hidden) { toggleThemes(); ui.theme.focus(); }
       else if (!ui.panel.hidden) toggleAssistant();
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target === ui.input) { e.preventDefault(); ask(ui.input.value); }
   });
   self.AdaptStrings.translateTree(shadow, t);
+  for (const el of shadow.children) el.lang = t.language; // not the page's language
   updateToolbar();
+}
+
+// A press or Escape anywhere else on the page closes the Colours menu.
+document.addEventListener('pointerdown', (e) => { if (ui && !ui.themes.hidden && e.target !== ui.host) ui.toggleThemes(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui && !ui.themes.hidden) ui.toggleThemes(); });
+
+// Beside the body, where the site's layout and effects do not reach it. A modal dialog makes everything outside it
+// unusable, so while one is open the toolbar sits inside it.
+function placeToolbar() {
+  const dialog = [...document.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).at(-1);
+  quietly(() => (dialog || document.documentElement).append(ui.host));
+}
+function makeRoom() {
+  const root = document.documentElement;
+  if (!ui) { quietly(() => { delete root.dataset.adaptaiRoom; root.style.removeProperty('--adaptai-room'); if (!root.getAttribute('style')) root.removeAttribute('style'); }); return; }
+  const had = 'adaptaiRoom' in root.dataset, long = root.scrollHeight - (had ? ui.room || 0 : 0) > innerHeight + 4;
+  if (long === had) return;
+  ui.room = Math.round(ui.bar.getBoundingClientRect().height + 24);
+  quietly(() => { if (long) { root.dataset.adaptaiRoom = ''; root.style.setProperty('--adaptai-room', `${ui.room}px`); } else { delete root.dataset.adaptaiRoom; root.style.removeProperty('--adaptai-room'); if (!root.getAttribute('style')) root.removeAttribute('style'); } });
 }
 
 async function showTip() {
   const { showTip: show } = await chrome.storage.local.get('showTip');
   if (!show || !ui) return;
+  setTip();
+  ui.tip.hidden = false;
+}
+function setTip() {
   ui.tipText.textContent = adapted
     ? t('This page now uses your settings. Restore shows the original, and Ask answers questions about the page.')
     : t('Press Adapt to use your settings on this page. Press it again to go back.');
-  ui.tip.hidden = false;
 }
 
 function unmountToolbar() {
   restorePage();
+  active = false;
   watcher.disconnect();
   ui?.host.remove();
   ui = null;
+  makeRoom();
 }
 
 function updateToolbar() {
   if (!ui) return;
-  ui.host.style.setProperty('--size', Math.min(profile.visual.fontScale, 1.4)); // the toolbar must be readable too
+  ui.host.style.setProperty('--size', toolbarSize());
+  if (!ui.tip.hidden) setTip();
   ui.adapt.textContent = adapted ? t('Restore') : t('Adapt');
-  ui.adapt.setAttribute('aria-pressed', String(adapted));
-  ui.plain.hidden = !(adapted && profile.cognitive.simplifyText && !originals.length);
+  ui.adapt.classList.toggle('on', adapted); // no aria-pressed: the name changes, and saying both is confusing
+  const hidePlain = !(adapted && profile.cognitive.simplifyText && (!originals.length || getTargets().length));
+  if (hidePlain && ui.shadow.activeElement === ui.plain) ui.adapt.focus();
+  ui.plain.hidden = hidePlain;
   ui.stop.hidden = speech === 'idle';
+  for (const b of [ui.stop, ui.listen]) b.classList.toggle('reading', speech !== 'idle'); // stays in the small toolbar while it reads
   ui.focus.setAttribute('aria-pressed', String(focusOn));
   const theme = currentTheme();
   ui.themes.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === theme)));
@@ -705,6 +981,12 @@ function setStatus(text, hideAfter) {
   if (hideAfter) statusTimer = setTimeout(() => setStatus(''), hideAfter);
 }
 
+// The selected text goes with the question until the reader selects something else or presses the cross.
+function quote(text) {
+  selectedText = text;
+  ui.quote.hidden = !text;
+  ui.quote.querySelector('mark').textContent = text.length > 60 ? `${text.slice(0, 60)}…` : text;
+}
 function toggleAssistant() {
   if (!ui) return;
   // Read the selection first: focusing the input clears it.
@@ -712,13 +994,22 @@ function toggleAssistant() {
   const opening = ui.panel.hidden;
   ui.panel.hidden = !opening;
   ui.assistant.setAttribute('aria-expanded', String(opening));
-  if (!opening) { ui.assistant.focus(); return; }
-  selectedText = selection;
-  ui.quote.hidden = !selection;
-  ui.quote.querySelector('mark').textContent = selection.length > 60 ? `${selection.slice(0, 60)}…` : selection;
+  if (!opening) { moveTo(ui.assistant); return; }
+  quote(selection);
   ui.input.focus();
 }
 
+// The page as text: each block on its own line, the cells of a table row next to each other.
+function pageAsText() {
+  let text = '', row = null;
+  for (const el of getReadable()) {
+    const line = el.matches('td, th') ? el.parentElement : null;
+    if (text) text += line && line === row ? ' | ' : '\n';
+    text += mapText(el).text.trim().replace(/\s+/g, ' ');
+    row = line;
+  }
+  return text;
+}
 async function ask(question) {
   if (!question.trim() || asking) return;
   asking = true;
@@ -734,13 +1025,19 @@ async function ask(question) {
   ui.intro.hidden = true;
   ui.input.value = '';
   ui.input.focus(); // the button that was pressed may be gone now
-  add('q', question);
+  const asked = add('q', question);
   const answer = add('a wait', t('Reading the page'));
-  const reply = await sendToAi({ action: 'ask', question, selectedText, language: profile.cognitive.language, pageText: getReadable().map(textOf).join('\n').slice(0, 9000) });
+  const page = pageAsText();
+  const reply = page || selectedText
+    ? await sendToAi({ action: 'ask', question, selectedText, language: profile.cognitive.language, pageText: page.slice(0, MAX_PAGE_TEXT) })
+    : { ok: false, error: 'No text found on this page' };
+  asking = false;
   answer.className = reply.ok ? 'a' : 'a err';
   answer.textContent = reply.ok ? reply.text : t(reply.error);
-  asking = false;
-  if (ui) ui.log.scrollTop = ui.log.scrollHeight;
+  if (!ui) return;
+  if (reply.ok && page.length > MAX_PAGE_TEXT) add('a wait', t('This page is long, so only its first part was used.'));
+  if (!reply.ok && !ui.input.value) ui.input.value = question; // ready to try again
+  ui.log.scrollTop = asked.offsetTop - ui.log.offsetTop - 16; // a long answer is read from its start
 }
 
 // ---------------------------------------------------------------
@@ -748,6 +1045,8 @@ async function ask(question) {
 // ---------------------------------------------------------------
 const isPdf = document.contentType === 'application/pdf';
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+  if (!isTop) { if (request.action === 'look' && active) follow(request.look); return; }
+  if (request.action === 'get_look') { sendResponse(look()); return; }
   if (isPdf && request.action !== 'get_state') { send({ action: 'open_pdf', url: location.href }); sendResponse({ ok: true }); return; }
   if (request.action === 'toggle_adapt') { mountToolbar(); toggleAdapt(); sendResponse({ ok: true }); }
   if (request.action === 'toggle_assistant') { mountToolbar(); toggleAssistant(); sendResponse({ ok: true }); }
@@ -758,9 +1057,12 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area === 'local' && changes.showTip && !changes.showTip.newValue && ui) ui.tip.hidden = true; // closed in another tab
   if (area !== 'local' || !SETTINGS.some((k) => changes[k])) return;
+  if (!isTop) { if (changes.extensionEnabled) { if (changes.extensionEnabled.newValue === false) unmountToolbar(); else start(); } return; }
   if (changes.extensionEnabled && !isPdf) { if (changes.extensionEnabled.newValue === false) unmountToolbar(); else start(); return; }
-  if (changes.autoAdapt || changes.skipSites) dismissed = false;
-  if (changes.language && ui) { await loadSettings(); ui.host.remove(); ui = null; mountToolbar(); }
+  const skipped = (value) => (value || []).includes(location.hostname);
+  if (changes.autoAdapt || (changes.skipSites && skipped(changes.skipSites.oldValue) !== skipped(changes.skipSites.newValue))) dismissed = false;
+  if (changes.userProfile && changes.userProfile.oldValue?.visual?.theme !== changes.userProfile.newValue?.visual?.theme) pageTheme = null;
+  if (changes.language && ui) { await loadSettings(); ui.answerConsent?.(false); ui.host.remove(); ui = null; mountToolbar(); }
   const { enabled, auto } = await loadSettings();
   if (!enabled) return;
   if (automatic && !auto) restorePage();
@@ -775,13 +1077,16 @@ async function start() {
   const { enabled, auto } = await loadSettings();
   if (!enabled) return;
   dismissed = false;
-  watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-adaptai', 'class'] });
-  if (auto) adaptAutomatically();
+  active = true;
+  watcher.observe(document, WATCH);
+  if (!isTop) follow((await send({ action: 'get_look' })).look);
+  else if (auto) adaptAutomatically();
   else showFlags(); // clears anything an older copy of the extension left behind
-  const ready = () => { mountToolbar(); showFlags(); };
+  const ready = () => { if (!active) return; mountToolbar(); showFlags(); }; // it may have been switched off meanwhile
   if (isLoading()) document.addEventListener('DOMContentLoaded', ready, { once: true });
   else ready();
-  if (document.readyState !== 'complete') window.addEventListener('load', showFlags, { once: true }); // late stylesheets
+  // Late stylesheets and pictures
+  if (document.readyState !== 'complete') window.addEventListener('load', () => { if (!active) return; if (flags.length) showFlags(); makeRoom(); }, { once: true });
 }
 if (document.documentElement?.localName === 'html' && !isPdf) start();
 }

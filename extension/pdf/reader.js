@@ -37,10 +37,11 @@ async function read(data, name, mine) {
   // Without a language of its own the text would be read with the voice of the menus.
   const some = blocks.slice(0, 40).map((b) => b.text).join(' ').slice(0, 5000);
   const guess = info.Language ? null : await chrome.i18n.detectLanguage(some).catch(() => null);
-  // A guess from a few words is often wrong, but these letters say enough.
-  const script = [[/\p{Script=Tamil}/u, 'ta'], [/\p{Script=Devanagari}/u, 'hi'], [/\p{Script=Arabic}/u, 'ar']].find(([letters]) => letters.test(some))?.[1];
+  // A guess from a few words is often wrong, but these letters say enough when most of the text is in them.
+  const script = [[/\p{Script=Tamil}/gu, 'ta'], [/\p{Script=Devanagari}/gu, 'hi'], [/\p{Script=Arabic}/gu, 'ar']]
+    .find(([letters]) => (some.match(letters) || []).length > some.replace(/\s/g, '').length / 2)?.[1];
   if (mine !== newest) return;
-  $('text').lang = info.Language || (guess?.isReliable && guess.languages[0]?.language) || script || '';
+  $('text').lang = info.Language || (guess?.isReliable && guess.languages[0]?.language.replace('iw', 'he')) || script || '';
   const title = Object.assign(document.createElement('h1'), { textContent: document.title, dir: 'auto', tabIndex: -1 });
   if (blocks[0].heading && blocks[0].text.toLowerCase() === document.title.trim().toLowerCase()) blocks.shift();
   const missing = broken.map((n) => Object.assign(document.createElement('p'), { textContent: t('Page {0} could not be read, so its text is missing.', n), lang: t.language }));

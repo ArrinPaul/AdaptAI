@@ -45,6 +45,11 @@ test('right-to-left lines stay whole', () => {
   assert.deepEqual(toBlocks([[piece('مرحبا', 300, 40), piece('بكم', 270, 27), { ...piece('هنا', 240, 27), eol: true }]]).map((b) => b.text), ['مرحبا بكم هنا']);
 });
 
+test('an Arabic word inside an English line keeps the order of its letters', () => {
+  const at = (str, x, width, rtl) => ({ str, x, y: 700, width, size: 12, eol: false, rtl });
+  assert.equal(toBlocks([[at('The word ', 0, 50, false), at('ب', 50, 6, true), at('ا', 56, 4, true), at('ت', 60, 6, true), at('ك', 66, 6, true), at(' means book', 72, 60, false)]])[0].text, 'The word كتاب means book');
+});
+
 test('Arabic, Hindi and Tamil from PDFs printed by Chrome read as they were written', () => {
   const pieces = require('./fixtures/chrome-pdf-pieces.json'); // [str, x, y, width, eol, rtl], as pdf.js gave them
   const text = (l) => toBlocks([pieces[l].map(([str, x, y, width, eol, rtl]) => ({ str, x, y, width, size: 12, eol: Boolean(eol), rtl: Boolean(rtl) }))]).map((b) => b.text).join('|');

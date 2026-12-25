@@ -224,14 +224,15 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     return [salt, await hash(password.normalize('NFC'), salt)];
   }
   // Returns the account as it was when its password was checked, so a reset at the same moment still wins.
-  // A stranger can fill the limit, so it does not stop a device that is signed in, and a reset clears it.
+  // A stranger can fill the limit, so a device that is signed in has one of its own, and a reset clears it.
   async function signedIn(id, password, message, tokenId) {
-    if (tokenId !== id && guessLimited(id, false)) throw fail(429, 'Too many wrong passwords for this account. Try again in an hour, or reset the password');
+    const counter = tokenId === id ? `${id}:signed-in` : id;
+    if (guessLimited(counter, false)) throw fail(429, 'Too many wrong passwords for this account. Try again in an hour, or reset the password');
     const user = findUser.get(id);
     // Always hash, so timing does not reveal whether the account exists.
     const given = Buffer.from(await hash(text(password).slice(0, 200).normalize('NFC'), user ? user.salt : '0'.repeat(32)));
     if (user && crypto.timingSafeEqual(given, Buffer.from(user.hash))) return user;
-    guessLimited(id);
+    guessLimited(counter);
     throw fail(401, message);
   }
 

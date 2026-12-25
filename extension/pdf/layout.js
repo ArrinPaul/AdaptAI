@@ -26,7 +26,7 @@
   }
   const letters = (parts, rtl) => parts.reduce((n, p) => n + (Boolean(p.rtl) === rtl ? (p.str.match(/\p{L}/gu) || []).length : 0), 0);
   function joinPieces(parts) {
-    if (letters(parts, true) > letters(parts, false)) parts = rightToLeft(parts);
+    parts = letters(parts, true) > letters(parts, false) ? rightToLeft(parts) : turnArabicWords(parts);
     let text = '', last = null;
     for (const p of parts) {
       const space = last ? Math.max(p.x - last.x - last.width, last.x - p.x - p.width) : 0;
@@ -35,6 +35,16 @@
     }
     // Some PDFs name the drawn shape of an Arabic letter, not the letter.
     return text.replace(/[\uFB50-\uFDFF\uFE70-\uFEFC]+/g, (shapes) => shapes.normalize('NFKC')).replace(/\s+/g, ' ').trim();
+  }
+  // Arabic words inside an English line, drawn letter by letter from the left
+  function turnArabicWords(parts) {
+    const out = [];
+    for (let i = 0; i < parts.length; i++) {
+      let end = i;
+      for (let j = i; j < parts.length && (parts[j].rtl || !/[\p{L}\p{N}]/u.test(parts[j].str)) && (j === i || parts[j].x > parts[j - 1].x); j++) if (parts[j].rtl) end = j;
+      if (parts[i].rtl && end > i) { out.push(...parts.slice(i, end + 1).reverse()); i = end; } else out.push(parts[i]);
+    }
+    return out;
   }
   // Reading order: from the right, except for numbers and Latin words, which run to the right.
   function rightToLeft(parts) {
@@ -57,8 +67,8 @@
   // Hindi and Tamil: some vowel signs are drawn before their letter but written after it, and some PDFs keep
   // the drawn order. Such a sign then often follows something that is not a letter, which is never right.
   const DRAWN_FIRST = [
-    [/(\u093F)((?:[\u0915-\u0939\u0958-\u095F]\u093C?\u094D)*[\u0915-\u0939\u0958-\u095F]\u093C?)/g, /(^|[^\u0915-\u0939\u0958-\u095F\u093C])\u093F/g, /\u093F/g],
-    [/([\u0BC6-\u0BC8])([\u0B95-\u0BB9])/g, /(^|[^\u0B95-\u0BB9])[\u0BC6-\u0BC8]/g, /[\u0BC6-\u0BC8]/g],
+    [/(\u093F)((?:[\u0915-\u0939\u0958-\u095F]\u093C?\u094D)*[\u0915-\u0939\u0958-\u095F]\u093C?)/g, /(^|[^\0\u0915-\u0939\u0958-\u095F\u093C])\u093F/g, /\u093F/g],
+    [/([\u0BC6-\u0BC8])([\u0B95-\u0BB9])/g, /(^|[^\0\u0B95-\u0BB9])[\u0BC6-\u0BC8]/g, /[\u0BC6-\u0BC8]/g],
   ];
   function orderVowels(blocks) {
     const all = blocks.map((b) => b.text).join('\n');

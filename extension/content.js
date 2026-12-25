@@ -29,7 +29,8 @@ const isVisible = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityP
 // Paragraphs and prose list items worth rewriting, and not rewritten yet. Media, code and controls are never touched.
 function getTargets() {
   const found = [];
-  for (const el of document.querySelectorAll('p, main li, article li')) {
+  for (const el of document.querySelectorAll('p, main li, article li, div')) {
+    if (el.localName === 'div' && (el.textContent.trim().length < 80 || el.closest('header, aside, a, button, label, [role="button"], [role="dialog"]'))) continue; // many sites put their text in plain boxes
     if (el.closest('nav, footer, pre') || el.isContentEditable || originals.some((o) => o.el === el)) continue;
     if (el.querySelector('p, ul, ol, div, table, img, svg, video, iframe, input, button, select, textarea, code, math')) continue;
     // One paragraph longer than a whole request cannot be sent, and must not hold up the ones after it.
@@ -143,6 +144,11 @@ function onChanges(changes) {
   if (ui && (!ui.host.isConnected || changes.some((c) => c.attributeName === 'open')) && mayRepair()) placeToolbar();
   const lost = (root.dataset.adaptai || '') !== wanted() || Object.entries(sizes).some(([k, v]) => root.style.getPropertyValue(k) !== String(v));
   if (lost && mayRepair()) { showFlags(); return; }
+  if (focusOn) { // longer text outside the article, or another article shown
+    const outside = (el) => !focusArticle?.contains(el);
+    focusMoved ||= changes.some((c) => (c.type === 'attributes' ? c.target !== root && outside(c.target) && (c.target.matches(ARTICLES) || c.target.querySelector(ARTICLES))
+      : [...c.addedNodes].some((n) => n.id !== HOST_ID && outside(n) && n.textContent.trim().length > 40)));
+  }
   // Something new, or another article shown in place of the first
   if (focusOn && !focusRefresh && changes.some((c) => (c.addedNodes.length && !focusBlocks.includes(c.target)) || (c.type === 'attributes' && c.target !== root && (c.target.matches(ARTICLES) || c.target.querySelector(ARTICLES))))) {
     focusRefresh = setTimeout(() => { focusRefresh = null; if (focusOn) markFocus(); }, 500);
@@ -339,8 +345,12 @@ async function send(message) {
 // shown as plain text, and fields inside web components.
 const PRIVATE = 'input[type="password"], input[autocomplete*="cc-" i], input[autocomplete*="password" i], input[autocomplete~="one-time-code" i]' + ['passw', 'cardnumber', 'card-number', 'card_number', 'cvv', 'cvc'].map((w) => `, input[name*="${w}" i], input[id*="${w}" i]`).join('');
 function hasPrivateField(root = document) {
-  // A sign-in box that is parked outside the page is not in use.
-  const onPage = (el) => { const r = el.getBoundingClientRect(); return r.right + scrollX >= 0 && r.bottom + scrollY >= 0; };
+  // A sign-in box that is parked far outside the page is not in use. One that is only scrolled away still counts.
+  const onPage = (el) => {
+    let { right, bottom } = el.getBoundingClientRect();
+    for (let box = el; box; box = box.parentElement || box.getRootNode().host) { right += box.scrollLeft; bottom += box.scrollTop; }
+    return right > -3000 && bottom > -3000;
+  };
   if ([...root.querySelectorAll(PRIVATE)].some((el) => isVisible(el) && onPage(el))) return true;
   return [...root.querySelectorAll('*')].some((el) => {
     const inside = el.localName.includes('-') ? chrome.dom?.openOrClosedShadowRoot(el) : el.shadowRoot;
@@ -391,7 +401,7 @@ function showConsent() {
 const BLOCKS = 'h1, h2, h3, h4, h5, h6, p, li, blockquote, pre, dt, dd, figcaption, td, th';
 const ARTICLES = 'article, main, [role="main"]';
 const NOT_TEXT = 'script, style, noscript, template';
-const NOT_READ = `${NOT_TEXT}, svg, nav, footer, aside, button, select, textarea, [role="navigation"], [aria-hidden="true"], [contenteditable]:not([contenteditable="false"]), [data-adaptai-hide]`;
+const NOT_READ = `${NOT_TEXT}, svg, nav, footer, aside, button, select, textarea, [role="navigation"], .mw-editsection, [aria-hidden="true"], [contenteditable]:not([contenteditable="false"]), [data-adaptai-hide]`;
 
 // The block a piece of text belongs to: a paragraph, a list item, a table cell, or a plain box with text in it.
 function blockOf(el) {
@@ -422,13 +432,20 @@ function textBlocks(root, range) {
     totals.set(el, (totals.get(el) || 0) + length);
   }
   if (range) return found;
-  const plain = (text) => text.replace(/[^\p{L}\p{N}]/gu, '').length;
-  const isMenu = new Map(); // a short box that holds only links. A headline is a link too, but longer
-  for (const [el, length] of totals) {
-    isMenu.set(el, length < 2 || (length < 25 && !el.matches(BLOCKS)
-      && (Boolean(el.closest('a')) || [...el.querySelectorAll('a')].reduce((n, link) => n + plain(link.textContent), 0) >= plain(el.textContent))));
-  }
+  const isMenu = new Map();
+  for (const [el, length] of totals) isMenu.set(el, length < 2 || (length < 25 && !el.matches(BLOCKS) && isMenuItem(el)));
   return found.filter(({ el }) => !isMenu.get(el));
+}
+// A short box that holds only links, among other links. Beside other text it is more likely a headline.
+function isMenuItem(el) {
+  const size = (text) => text.replace(/[^\p{L}\p{N}]/gu, '').length;
+  const onlyLinks = (box) => [...box.querySelectorAll('a')].reduce((n, link) => n + size(link.textContent), 0) >= size(box.textContent);
+  const link = el.closest('a');
+  if (!link && !onlyLinks(el)) return false;
+  if (!link && el.querySelectorAll('a').length > 1) return true;
+  let box = link || el;
+  while (box.parentElement && size(box.textContent) === size(el.textContent)) box = box.parentElement;
+  return box !== link && onlyLinks(box);
 }
 
 // The element that holds the article, or all the articles of a page with several. Null when there is none.
@@ -458,6 +475,7 @@ let focusOn = false;
 let focusBlocks = [];
 let focused = null;  // the paragraph in focus
 let focusArticle = null;
+let focusMoved = false; // the page may have another article now
 let focusTimer;
 let focusHeld = 0;   // until then the paragraph chosen with a key stays, whatever scrolls or passes under the pointer
 const CLUTTER = 'aside, nav, [role="complementary"], [role="navigation"], [role="banner"], ins.adsbygoogle, iframe[id*="google_ads"], [id^="div-gpt-ad"], [class~="ad"], [class~="ads"], [class~="advert"]';
@@ -481,8 +499,9 @@ function setFocus(on) {
   updateToolbar();
 }
 function markFocus() {
-  // The page changed, but the article is still there: only look at what is new. Clearing it all would make the page flash.
-  const same = focusArticle?.isConnected && isVisible(focusArticle);
+  // The page changed, but the article is still there: only look at what is new, which is much quicker.
+  const same = !focusMoved && focusArticle?.isConnected && isVisible(focusArticle) && focusArticle.textContent.trim().length >= 400;
+  focusMoved = false;
   if (!same) clearFocus(['hide']);
   else document.querySelectorAll('[data-adaptai-hide]').forEach((el) => { if (el.querySelector(DIALOGS)) el.removeAttribute('data-adaptai-hide'); }); // one may have opened inside
   const article = same ? focusArticle : findArticle();

@@ -28,6 +28,9 @@ const PAGES = {
   '/focus': doc(`<main hidden>${`<p>${WORDS}</p>`.repeat(20)}</main><div id="box" style="height:400px;overflow:auto"><main>${Array.from({ length: 12 }, (_, i) => `<p id="p${i}" style="min-height:60px">Paragraph ${i}. ${WORDS} <a href="#x">link</a></p>`).join('')}</main></div><div id="dialog" role="dialog" style="display:none">Cookies?</div>`),
   '/ask': doc(`<main><p id="one">The committee met. It chose a new treasurer on Tuesday. <a href="/minutes">Read the minutes</a> for the rest of it.</p><table><tr><td>Price</td><td>40 euros</td></tr></table><input id="field" value="passport"></main>`),
   '/first': doc(`<div class="t"><a href="/x">A headline that is long enough to be one</a></div><div id="post">Bring papers. <ul><li>Take out part A</li></ul>Then close the box.</div><p id="clock">0</p>${`<p>${WORDS}</p>`.repeat(9)}`),
+  '/paybox': doc(`<main id="pay" style="height:300px;overflow:auto"><input autocomplete="cc-number">${`<p>${WORDS} ${WORDS}</p>`.repeat(40)}</main>`),
+  '/feed': doc(`<header>Top</header><main id="a"><article>${`<p>${WORDS}</p>`.repeat(9)}</article></main><div id="b"></div>`),
+  '/cards': doc(`<div class="menu"><div><a href="/1">Home</a></div><div><a href="/2">Sport</a></div></div><div class="card"><div><a href="/3">Fire in town hall</a></div><div>3 hours ago</div></div>`),
   '/stuck': doc(`<main><p>${WORDS} ${WORDS}</p></main><iframe src="/never" width="300" height="100"></iframe>`),
   '/signin': doc('<input type="password">'),
   '/private': doc(`<main><p>${WORDS} ${WORDS}</p><iframe src="/signin" width="300" height="100"></iframe></main>`),
@@ -279,5 +282,33 @@ test('AI works while a frame of the page never finishes loading, and typed words
   assert.equal(await p.locator('#quote').isVisible(), false);
   await p.keyboard.press('Enter');
   await p.getByText('About Hello there').waitFor();
+  await p.close();
+});
+
+test('nothing is sent when a card field is only scrolled out of view', async () => {
+  await withAi(); await agree();
+  const p = await open('/paybox');
+  await p.evaluate(() => { document.getElementById('pay').scrollTop = 1500; });
+  await p.click('#assistant-btn'); await p.fill('#adaptai-assistant-input', 'Hello'); await p.keyboard.press('Enter');
+  await p.getByText('sign-in or payment form').waitFor();
+  assert.deepEqual(await asked(), []);
+  await p.close();
+});
+
+test('Focus follows posts that load later and views that replace the first one; short headlines are read', async () => {
+  await setup();
+  const p = await open('/feed');
+  await p.click('#focus-btn');
+  await p.waitForFunction(() => !document.querySelector('header').checkVisibility());
+  await p.evaluate((w) => { const a = document.createElement('article'); a.id = 'new'; a.innerHTML = `<p>${w}</p>`.repeat(9); document.querySelector('main').append(a); }, WORDS);
+  await p.waitForTimeout(800);
+  assert.equal(await p.locator('#new').isVisible(), true);
+  await p.evaluate((w) => { document.getElementById('a').textContent = ''; document.getElementById('b').innerHTML = `<article id="next">${`<p>${w}</p>`.repeat(9)}</article>`; }, WORDS);
+  await p.waitForTimeout(800);
+  assert.equal(await p.locator('#next').isVisible(), true);
+  await p.goto(`${base}/cards`);
+  await p.bringToFront(); await p.locator('#listen-btn').waitFor(); await inPage('mute');
+  await p.click('#listen-btn'); await p.locator('#stop-btn').waitFor();
+  assert.deepEqual(await inPage('all'), ['Fire in town hall', '3 hours ago']);
   await p.close();
 });

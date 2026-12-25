@@ -3,10 +3,9 @@ FROM node:22-alpine
 WORKDIR /app
 COPY server/index.js server/index.js
 COPY extension/lib/core.js extension/lib/core.js
-RUN mkdir /data && chown node /data
-USER node
-ENV HOST=0.0.0.0 PORT=8787 USERS_FILE=/data/users.db TRUST_PROXY=1
+ENV HOST=0.0.0.0 PORT=8787 USERS_FILE=/data/users.db
 VOLUME /data
 EXPOSE 8787
 HEALTHCHECK CMD wget -qO- http://127.0.0.1:8787/health || exit 1
-CMD ["node", "server/index.js"]
+# Hosts mount the volume as root. So: hand it to the unprivileged user, then run as that user.
+CMD ["sh", "-c", "chown -R node /data && exec su node -s /bin/sh -c 'exec node server/index.js'"]

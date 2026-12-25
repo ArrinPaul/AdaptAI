@@ -272,3 +272,25 @@ test('web pages, form posts and disguised addresses are refused; accents can be 
   assert.equal((await call('/auth/signup', { email: 'jos\u00e9@b.co', password: 'pass\u00e9word', ...OK })).status, 200);
   assert.equal((await call('/auth/login', { email: 'jose\u0301@b.co', password: 'passe\u0301word' })).status, 200);
 });
+
+test('a public server does not start half set up', () => {
+  const { missingForPublic } = require('../server/index.js');
+  const good = { TOKEN_SECRET: 'a'.repeat(32), DATA_KEY: 'b'.repeat(32), GEMINI_API_KEY: 'g', RESEND_API_KEY: 'r', MAIL_FROM: 'x@example.com' };
+  assert.deepEqual(missingForPublic(good), []);
+  for (const change of [{ TOKEN_SECRET: '' }, { DATA_KEY: 'short' }, { DATA_KEY: good.TOKEN_SECRET }, { GEMINI_API_KEY: '' }, { MAIL_FROM: '' }, { NODE_TLS_REJECT_UNAUTHORIZED: '0' }]) {
+    assert.equal(missingForPublic({ ...good, ...change }).length, 1, JSON.stringify(change));
+  }
+});
+
+test('the header of the host decides who is who, and a made-up X-Forwarded-For does not help', async (t) => {
+  const { call } = await start(t, undefined, { CLIENT_IP_HEADER: 'Fly-Client-IP' });
+  const tries = async (ip, fake) => (await call('/auth/login', { email: 'bad' }, null, { 'Fly-Client-IP': ip, 'X-Forwarded-For': fake })).status;
+  for (let i = 0; i < 20; i++) assert.equal(await tries('10.0.0.1', `1.1.1.${i}`), 400);
+  assert.equal(await tries('10.0.0.1', '9.9.9.9'), 429);
+  assert.equal(await tries('10.0.0.2', '9.9.9.9'), 400, 'other visitors are not affected');
+});
+
+test('the thoughts of an AI model never reach the reader', async (t) => {
+  const { call, signup } = await start(t, async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'hmm', thought: true }, { text: 'The ' }, { text: 'answer.' }] } }] }) }));
+  assert.equal((await call('/ai/ask', { question: 'x' }, await signup())).body.text, 'The answer.');
+});

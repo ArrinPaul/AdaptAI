@@ -75,7 +75,7 @@ To use everything except the AI features, you only need Chrome 120 or later (or 
 For plain language and the assistant, also run the backend. It needs [Node](https://nodejs.org) 22.13 or later and a key from [Gemini](https://aistudio.google.com/), [Groq](https://console.groq.com/) or both:
 
 ```bash
-cp .env.example .env     # then fill in your AI key
+npm run setup            # makes .env. Put your AI key in it, then run this again to test it
 npm start                # http://localhost:8787
 ```
 
@@ -83,11 +83,21 @@ Then create an account from the AdaptAI toolbar menu. To use a backend on anothe
 
 ### Hosting the backend
 
-The `Dockerfile` runs it on any container host. Give it a volume at `/data`, https, and the settings from `.env.example`. Then set `DEFAULT_BACKEND` in `extension/background.js` to its address.
+`fly.toml` is ready for [Fly.io](https://fly.io), which costs a few dollars a month for this size. Install its [command line tool](https://fly.io/docs/flyctl/install/), then in PowerShell:
+
+```powershell
+npm run setup -- --hosting                         # writes .env.production. Fill in the keys, run it again to test them
+fly auth login
+fly apps create adaptai-reader                     # if the name is taken, choose another and put it in fly.toml
+Get-Content .env.production | fly secrets import -a adaptai-reader
+fly deploy --ha=false                              # one machine, never more
+```
+
+Then set `DEFAULT_BACKEND` in `extension/background.js` to `https://adaptai-reader.fly.dev`. On another host, use the `Dockerfile` with a volume at `/data`, https, the same settings, and `CLIENT_IP_HEADER` set to the header in which that host puts the visitor's address. Get that one right: without it all visitors share one sign-in limit.
 
 - **Cost:** `DAILY_PER_USER` and `DAILY_TOTAL` cap AI requests per day. Also set a spending limit with your AI provider.
 - **Keys:** set `DATA_KEY` once and never change it. Use a paid Gemini project: on the free tier Google may use people's text to improve its products.
-- **Email:** set `RESEND_API_KEY` and `MAIL_FROM` so people confirm their address and can reset a password. Without them, codes are only printed to the log, and anyone can sign up with any address.
+- **Email:** set `RESEND_API_KEY` and `MAIL_FROM` so people confirm their address and can reset a password. Resend needs a domain that you own. A public server does not start without them.
 - **One process:** accounts are in one SQLite file and short-term limits in memory. Move both before running more than one copy.
 
 ## How it works

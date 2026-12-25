@@ -24,6 +24,19 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      # The container as a host runs it: a data folder that belongs to root, and nothing that may be missing.
+      - name: The server container starts, saves accounts, and refuses to start half set up
+        run: |
+          docker build -q -t backend .
+          if docker run --rm backend; then echo "started without settings"; exit 1; fi
+          docker volume create data
+          docker run --rm -v data:/data alpine chown -R root /data
+          docker run -d --name backend -p 8787:8787 -v data:/data -e TOKEN_SECRET=${{ github.sha }} -e DATA_KEY=${{ github.sha }}2 -e GEMINI_API_KEY=x -e RESEND_API_KEY=x -e MAIL_FROM=x@example.com backend
+          for i in $(seq 20); do curl -sf localhost:8787/health && break; sleep 1; done
+          curl -sf localhost:8787/health
+          docker exec backend sh -c 'ps -o user,args | grep "[n]ode server" | grep -v "^root"'
+          docker exec backend test -s /data/users.db
+          docker stop -t 8 backend && test "$(docker inspect -f '{{.State.ExitCode}}' backend)" = 0
 
   browser:
     runs-on: ubuntu-latest

@@ -13,17 +13,35 @@
         // Arabic and Hebrew lines may come from either end.
         const near = line && p.x >= line.right - p.size * 2;
         const beside = line && (line.rtl || p.rtl) && p.x <= line.right + p.size * 2 && p.x + p.width >= line.x - p.size * 2;
-        if (!(sameHeight && (near || beside))) { line = { pieces: [], x: p.x, y: p.y, right: p.x + p.width, size: 0, rtl: false }; lines.push(line); }
+        if (!(sameHeight && (near || beside))) { line = { pieces: [], x: p.x, y: p.y, right: p.x + (p.str.trim() ? p.width : 0), size: 0, rtl: false }; lines.push(line); }
         line.pieces.push(p);
         line.rtl ||= Boolean(p.rtl);
-        line.x = Math.min(line.x, p.x);
-        line.right = Math.max(line.right, p.x + p.width);
-        if (p.str.trim()) line.size = Math.max(line.size, p.size);
+        if (p.str.trim()) { // the width given for an empty stretch can reach over the text after it
+          line.x = Math.min(line.x, p.x);
+          line.right = Math.max(line.right, p.x + p.width);
+          line.size = Math.max(line.size, p.size);
+        }
       }
       if (p.eol) line = null;
     }
-    return lines.map(({ pieces: parts, ...l }) => ({ ...l, text: joinPieces(parts) })).filter((l) => l.text);
+    return lines.map(({ pieces: parts, ...l }) => ({ ...l, text: joinPieces(parts), cells: toCells(parts, l) })).filter((l) => l.text);
   }
+  // The parts of a line with wide empty space between them, as in a row of a table: [{ x, right, text }]
+  function toCells(parts, { size, rtl }) {
+    const cells = [];
+    let cell = null;
+    for (const p of [...parts].sort((a, b) => a.x - b.x)) {
+      if (!p.str.trim()) { if (p.width > size * 2) cell = null; else cell?.parts.push(p); continue; }
+      if (!cell || p.x - cell.right > size * 2) cells.push(cell = { parts: [], x: p.x, right: p.x });
+      cell.parts.push(p);
+      cell.right = Math.max(cell.right, p.x + p.width);
+    }
+    // A list mark or number with a wide space after it is not a cell.
+    if (cells.length < 2 || BULLET.test(`${joinPieces(cells[0].parts)} `)) return [];
+    const out = cells.map((c) => ({ x: c.x, right: c.right, text: joinPieces(c.parts) }));
+    return rtl ? out.reverse() : out;
+  }
+  const BULLET = /^([\uE000-\uF8FF•●○■□▪▫◦‣⁃–*-]|\d{1,2}[.)]|\(?[a-z]\))\s/;
   const letters = (parts, rtl) => parts.reduce((n, p) => n + (Boolean(p.rtl) === rtl ? (p.str.match(/\p{L}/gu) || []).length : 0), 0);
   function joinPieces(parts) {
     parts = letters(parts, true) > letters(parts, false) ? rightToLeft(parts) : turnArabicWords(parts);
@@ -34,6 +52,7 @@
       last = p;
     }
     // Some PDFs name the drawn shape of an Arabic letter, not the letter.
+    text = text.replace(/[\uFC5E-\uFC63\uFE70-\uFE7F]/g, (mark) => mark.normalize('NFKC').replace(/ /g, '')); // a vowel mark alone
     return text.replace(/[\uFB50-\uFDFF\uFE70-\uFEFC]+/g, (shapes) => shapes.normalize('NFKC')).replace(/\s+/g, ' ').trim();
   }
   // Arabic words inside an English line, drawn letter by letter from the left
@@ -47,7 +66,18 @@
     return out;
   }
   // Reading order: from the right, except for numbers and Latin words, which run to the right.
+  const VOWEL_MARK = /^[\s\p{M}\uFC5E-\uFC63\uFE70-\uFE7F]*[\p{M}\uFC5E-\uFC63\uFE70-\uFE7F]\s*$/u;
+  // Vowel marks are drawn on their own, over the letter they belong to. They are written right after it.
+  function withVowels(parts) {
+    const bases = parts.filter((p) => !VOWEL_MARK.test(p.str) && (p.str.trim() || p.width > 0.5)).map((p) => ({ ...p }));
+    for (const mark of parts.filter((p) => VOWEL_MARK.test(p.str))) {
+      const under = bases.filter((b) => b.str.trim() && b.x <= mark.x + mark.size * 0.1).sort((a, b) => b.x - a.x)[0];
+      if (under) under.str += mark.str.trim();
+    }
+    return bases;
+  }
   function rightToLeft(parts) {
+    parts = withVowels(parts);
     const out = [];
     let run = []; // a stretch of numbers or Latin text, with the spaces inside it
     const flush = () => {
@@ -74,8 +104,17 @@
     const all = blocks.map((b) => b.text).join('\n');
     for (const [move, wrong, any] of DRAWN_FIRST) {
       if ((all.match(wrong) || []).length < 0.2 * (all.match(any) || []).length || !wrong.test(all)) continue;
-      for (const b of blocks) b.text = b.text.replace(move, '$2$1').normalize('NFC');
+      const fix = (text) => text.replace(move, '$2$1').normalize('NFC');
+      for (const b of blocks) { b.text = fix(b.text); if (b.table) b.table = b.table.map((row) => row.map(fix)); }
     }
+    return blocks;
+  }
+
+  // Some fonts name the Persian or Urdu form of a letter in Arabic text. The voices pronounce those differently.
+  function arabicLetters(blocks) {
+    if (blocks.some((b) => /[پچژگکٹڈڑںےۓ]/.test(b.text))) return blocks; // it is Persian or Urdu
+    const fix = (text) => text.replace(/\u06BE/g, '\u0647').replace(/\u06CC/g, '\u064A');
+    for (const b of blocks) { b.text = fix(b.text); if (b.table) b.table = b.table.map((row) => row.map(fix)); }
     return blocks;
   }
 
@@ -88,8 +127,8 @@
     const same = new Map(), numbered = new Map();
     const add = (map, key, page) => map.set(key, (map.get(key) || new Set()).add(page));
     // A number that goes up with the pages is a page number: alone, as "page 3" or "3 of 9", or beside a long title.
-    // "Day 1", "Day 2" is part of the text.
-    const counters = (l, page) => (l.size > body * 1.2 || !(/^\W*(page|p\.?)?\s*\d+(\s*(of|\/)\s*\d+)?\W*$/i.test(l.text) || l.text.replace(/[\d\s]/g, '').length > 12) ? [] : (l.text.match(/\d{1,4}/g) || []).map((n, i) => `${shape(l)}|${i}|${n - page}`));
+    // where the number stands apart from it. "Day 1" and "Exercise number 1" are part of the text.
+    const counters = (l, page) => (l.size > body * 1.2 || !(/^\W*(page|p\.?)?\s*\d+(\s*(of|\/)\s*\d+)?\W*$/i.test(l.text) || (l.text.replace(/[\d\s]/g, '').length > 12 && (l.cells.some((c) => /^\d+$/.test(c.text)) || /^\d+\s*[|·•–—-]|[|·•–—-]\s*(page\s*)?\d+$|\bpage\s+\d+/i.test(l.text)))) ? [] : (l.text.match(/\d{1,4}/g) || []).map((n, i) => `${shape(l)}|${i}|${n - page}`));
     pages.forEach((lines, page) => lines.forEach((l, i) => {
       if (!atEdge(lines, i)) return;
       add(same, `${height(l)}|${l.text}`, page);
@@ -107,6 +146,58 @@
     return sorted[Math.floor(sorted.length * part)] || 0;
   }
 
+  // Rows below each other whose cells stand in the same columns. Returns { rows, end } or null.
+  function readTable(lines, start) {
+    if ((lines[start].cells || []).length < 2) return null;
+    const columns = lines[start].cells.map((c) => ({ x: c.x, right: c.right }));
+    const columnOf = (cell) => columns.findIndex((c) => Math.min(c.right, cell.right) - Math.max(c.x, cell.x) > -1);
+    const rows = [lines[start].cells.map((c) => c.text)];
+    let end = start, full = 1;
+    for (let i = start + 1; i < lines.length; i++) {
+      const l = lines[i], step = lines[i - 1].y - l.y;
+      const cells = l.cells.length ? l.cells : [{ x: l.x, right: l.right, text: l.text }];
+      const places = cells.map(columnOf);
+      if (step <= 0 || step > l.size * 4 || places.includes(-1) || new Set(places).size < places.length) break;
+      // Only some of the columns, close under the row: its text goes on.
+      const goesOn = cells.length < columns.length && step < l.size * 1.4 && (places[0] > 0 || cells.length < 2);
+      if (cells.length < 2 && !goesOn) break;
+      if (!goesOn) { rows.push(columns.map(() => '')); full++; }
+      cells.forEach((c, n) => {
+        const row = rows.at(-1), at = places[n];
+        row[at] = row[at] ? `${row[at]} ${c.text}` : c.text;
+        columns[at].x = Math.min(columns[at].x, c.x);
+        columns[at].right = Math.max(columns[at].right, c.right);
+      });
+      end = i;
+    }
+    return full > 1 ? { rows, end } : null;
+  }
+
+  // In a paragraph a line ends because the next word did not fit. Where it did fit, as in an address, the lines
+  // were ended on purpose. Returns the lines that start on purpose, judged by the lines around them.
+  function hardBreaks(lines, width) {
+    const found = new Set();
+    let group = [];
+    const judge = () => {
+      const room = Math.max(...group.map((l) => l.right - l.x));
+      const fitted = group.some((l, i) => {
+        const before = group[i - 1];
+        if (!before || /^\p{Ll}/u.test(l.text) || /[.!?:।؟۔]["'”’)]*$/.test(before.text)) return false;
+        const word = l.text.split(' ')[0].length + 1;
+        return before.right - before.x + word * ((l.right - l.x) / l.text.length) < room;
+      });
+      if (room >= width * 0.75 || fitted) group.forEach((l) => found.add(l));
+      group = [];
+    };
+    for (const l of lines) {
+      const before = group.at(-1);
+      if (before && (Math.abs(before.x - l.x) > l.size || Math.abs(before.size - l.size) > 1 || before.y - l.y > l.size * 1.9 || before.y < l.y)) judge();
+      group.push(l);
+    }
+    if (group.length) judge();
+    return found;
+  }
+
   function toBlocks(pagesOfPieces) {
     const lined = pagesOfPieces.map(toLines);
     const body = median(lined.flat().flatMap((l) => Array(Math.ceil(l.text.length / 20)).fill(l.size)));
@@ -122,16 +213,26 @@
     let last = null; // the previous line
     for (const lines of pages) {
       let newPage = true;
-      for (const l of lines) {
+      const hard = hardBreaks(lines, width);
+      for (let i = 0; i < lines.length; i++) {
+        const table = readTable(lines, i);
+        if (table) {
+          blocks.push({ heading: false, table: table.rows, text: table.rows.map((row) => row.join(' | ')).join('\n') });
+          i = table.end;
+          last = null; // nothing after a table goes on in it
+          newPage = false;
+          continue;
+        }
+        const l = lines[i];
         const heading = l.size > body * 1.2 && l.text.length < 200;
         const block = blocks.at(-1);
-        const bullet = /^([\uE000-\uF8FF•●○■□▪▫◦‣⁃–*-]|\d{1,2}[.)]|\(?[a-z]\))\s/.test(l.text);
+        const bullet = BULLET.test(l.text);
         const ended = last && /[.!?:।؟۔]["'”’)]*$/.test(last.text);
         const short = last && last.right - last.x < width * 0.75;
         const gap = last && !newPage && last.y - l.y > Math.max(Math.max(l.size, last.size) * 1.9, pitch > body * 1.9 ? pitch * 1.35 : 0);
         // An address or a short list: the next word would have fitted on the line before.
-        const broken = short && last.right - last.x < width * 0.6 && !/^\p{Ll}/u.test(l.text) && !/-$/.test(last.text);
-        const joins = block && !bullet && heading === block.heading && Math.abs(l.size - last.size) < body * 0.15
+        const broken = short && last.right - last.x < width * 0.6 && hard.has(l) && !/^\p{Ll}/u.test(l.text) && !/-$/.test(last.text);
+        const joins = block && last && !bullet && heading === block.heading && Math.abs(l.size - last.size) < body * 0.15
           && !gap && !(heading && newPage) && !(broken && !heading && !newPage) && !(ended && (short || newPage)) && (heading || !short || !ended);
         if (joins) {
           const hyphen = /\p{Ll}-$/u.test(last.text) && /^\p{Ll}/u.test(l.text);
@@ -144,7 +245,7 @@
         newPage = false;
       }
     }
-    return orderVowels(blocks);
+    return arabicLetters(orderVowels(blocks));
   }
 
   return { toBlocks };

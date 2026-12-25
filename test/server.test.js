@@ -120,15 +120,23 @@ test('with email set up, AI needs a confirmed address', async (t) => {
 
 test('password reset signs out old sessions; codes cannot be guessed; unknown emails are not revealed', async (t) => {
   const { codes, fetchImpl } = mailbox();
-  const { call, signup } = await start(t, fetchImpl, MAIL);
+  const { call, signup } = await start(t, fetchImpl, { ...MAIL, TRUST_PROXY: '1' });
   const old = await signup();
-  assert.deepEqual((await call('/auth/forgot', { email: 'nobody@b.co' })).body, (await call('/auth/forgot', { email: 'a@b.co' })).body);
+  const shape = async (email) => { const { body } = await call('/auth/forgot', { email }); const { ticket } = body; body.ticket = ticket.length; return { body, ticket }; };
+  const nobody = await shape('nobody@b.co'), owner = await shape('a@b.co');
+  assert.deepEqual(nobody.body, owner.body);
   await mailed(codes, 2);
-  for (let i = 0; i < 5; i++) await call('/auth/reset', { email: 'a@b.co', code: 'x', password: 'password2' });
-  assert.equal((await call('/auth/reset', { email: 'a@b.co', code: codes.at(-1), password: 'password2' })).status, 400, 'five wrong tries end the code');
-  await call('/auth/forgot', { email: 'a@b.co' });
+  for (let i = 0; i < 5; i++) await call('/auth/reset', { email: 'a@b.co', code: 'x', ticket: owner.ticket, password: 'password2' });
+  assert.equal((await call('/auth/reset', { email: 'a@b.co', code: codes.at(-1), ticket: owner.ticket, password: 'password2' })).status, 400, 'five wrong tries end the code');
+  const { ticket } = (await call('/auth/forgot', { email: 'a@b.co' })).body;
   await mailed(codes, 3);
-  const fresh = await call('/auth/reset', { email: 'a@b.co', code: codes.at(-1), password: 'password2' });
+  // A stranger, from another address, asks for codes and guesses. The owner's code still works.
+  const from = { 'X-Forwarded-For': '10.1.1.1' };
+  const theirs = (await call('/auth/forgot', { email: 'a@b.co' }, null, from)).body.ticket;
+  await mailed(codes, 4);
+  for (const t2 of [theirs, undefined]) for (let i = 0; i < 5; i++) await call('/auth/reset', { email: 'a@b.co', code: 'x', ticket: t2, password: 'password9' }, null, from);
+  assert.equal((await call('/auth/reset', { email: 'a@b.co', code: codes[2], ticket: theirs, password: 'password9' }, null, from)).status, 400);
+  const fresh = await call('/auth/reset', { email: 'a@b.co', code: codes[2], ticket, password: 'password2' });
   assert.equal(fresh.status, 200);
   assert.equal((await call('/ai/rewrite', REWRITE, old)).status, 401);
   assert.equal((await call('/ai/rewrite', REWRITE, fresh.body.token)).status, 200);

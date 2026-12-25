@@ -67,3 +67,17 @@ test('split words lose their hyphen, short numbered titles stay, and big documen
   toBlocks(Array.from({ length: 300 }, (_, n) => Array.from({ length: 40 }, (_, i) => line(`Some words on line ${n} of the text that is split diffi-`, 700 - i * 12))));
   assert.ok(process.cpuUsage(started).user < 3e6);
 });
+
+test('tables, narrow columns, vowel marks and numbered titles from PDFs come out whole', () => {
+  const pieces = require('./fixtures/chrome-pdf-pieces.json');
+  const blocks = (l) => toBlocks([pieces[l].map(([str, x, y, width, eol, rtl]) => ({ str, x, y, width, size: 12, eol: Boolean(eol), rtl: Boolean(rtl) }))]);
+  const table = blocks('table');
+  assert.equal(table.length, 3);
+  assert.deepEqual(table[1].table, [['Item', 'Price', 'Opening day'], ['Library card', '40 euros', 'Monday'], ['Late return of a book', '2 euros', 'Every day of the week']]);
+  assert.equal(blocks('column').length, 2, blocks('column').map((b) => b.text).join(' | '));
+  assert.equal(blocks('arvowel')[0].text.normalize('NFC'), 'ذَهَبَ الوَلَدُ إِلَى المَدْرَسَةِ ثُمَّ عَادَ.'.normalize('NFC'));
+  const page = (n) => [line(`Exercise number ${n}`, 700, { width: 90 }), line(`We read ${'abc'[n - 1]} long story and then`, 660), line(`wrote ${'xyz'[n - 1]} answer.`, 648)];
+  assert.equal(toBlocks([page(1), page(2), page(3)]).filter((b) => /^Exercise/.test(b.text)).length, 3);
+  const wrapped = [['One', 50, 700], ['A long cell that', 150, 700], ['goes on here', 150, 688], ['Two', 50, 670], ['Short', 150, 670]].map(([str, x, y]) => ({ str, x, y, width: 60, size: 10, eol: false }));
+  assert.deepEqual(toBlocks([wrapped])[0].table, [['One', 'A long cell that goes on here'], ['Two', 'Short']]);
+});

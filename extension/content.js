@@ -26,17 +26,37 @@ const rewrites = new Map(); // what the AI wrote before, so adapting again does 
 
 const isVisible = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : true);
 
-// Paragraphs and prose list items worth rewriting, and not rewritten yet. Not plain boxes: those are also menus,
-// rows of a mailbox and lines of code. Media, code and controls are never touched.
+// Many sites put their text in plain boxes. So are menus, rows of a mailbox and lines of code, so a box counts only when
+// it reads like prose: sentences written straight into it, not split over columns, and nothing to click.
+const NOT_PROSE = 'header, aside, a, button, label, [onclick], [tabindex]:not([tabindex="-1"]), dialog, ' + ['dialog', 'alertdialog', 'button', 'link', 'row', 'gridcell', 'grid', 'option', 'listbox', 'menu', 'menubar', 'menuitem', 'tab', 'tablist', 'toolbar', 'textbox', 'treeitem'].map((r) => `[role="${r}"]`).join(', ');
+function isProseBox(el) {
+  const text = el.textContent.trim();
+  if (text.length < 80 || !/[.!?।؟]["'”’)]*(\s|$)/.test(text) || el.closest(NOT_PROSE)) return false;
+  const own = [...el.childNodes].reduce((n, node) => n + (node.nodeType === 3 ? node.data.trim().length : 0), 0);
+  const { display, whiteSpace, cursor } = getComputedStyle(el);
+  return own >= text.length * 0.6 && display === 'block' && !/^(pre|break-spaces)/.test(whiteSpace) && cursor !== 'pointer';
+}
+// Paragraphs and prose list items worth rewriting, and not rewritten yet. Media, code and controls are never touched.
 function getTargets() {
   const found = [];
-  for (const el of document.querySelectorAll('p, main li, article li')) {
+  for (const el of document.querySelectorAll('p, main li, article li, div')) {
     if (el.closest('nav, footer, pre') || el.isContentEditable || originals.some((o) => o.el === el)) continue;
     if (el.querySelector('p, ul, ol, div, table, img, svg, video, iframe, input, button, select, textarea, code, math')) continue;
-    // One paragraph longer than a whole request cannot be sent, and must not hold up the ones after it.
-    if (el.textContent.trim().length > 40 && isVisible(el) && fitParagraphs([textOf(el)]).length) found.push(el);
+    if (el.textContent.trim().length > 40 && isVisible(el) && (el.localName !== 'div' || isProseBox(el))) found.push(el);
   }
   return found;
+}
+// One paragraph can be longer than a whole request. It goes in pieces that end where a sentence ends.
+const isTooLong = (el) => !fitParagraphs([textOf(el)]).length;
+function splitText(text, most = 2500) {
+  const pieces = [''];
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(text)) {
+    for (const part of segment.match(new RegExp(`[^]{1,${most}}`, 'g'))) {
+      if (pieces.at(-1).length + part.length > most) pieces.push('');
+      pieces[pieces.length - 1] += part;
+    }
+  }
+  return pieces.map((piece) => piece.trim()).filter(Boolean);
 }
 const textOf = (el) => el.textContent.trim().replace(/\s+/g, ' ');
 
@@ -293,26 +313,47 @@ async function rewriteOnce() {
   // One part at a time, starting with what is on the screen
   const all = getTargets();
   const first = Math.max(all.findIndex((el) => el.getBoundingClientRect().bottom > 0), 0);
-  const targets = [...all.slice(first), ...all.slice(0, first)];
-  const paragraphs = fitParagraphs(targets.map(textOf));
-  if (!paragraphs.length) { setStatus(t('No long paragraphs found to rewrite'), 4000); updateToolbar(); return; }
+  const inOrder = [...all.slice(first), ...all.slice(0, first)];
+  const short = inOrder.filter((el) => !isTooLong(el));
   const thisRun = ++run;
+  let targets, sent, texts;
+  if (short.length) {
+    sent = fitParagraphs(short.map(textOf));
+    targets = short.slice(0, sent.length);
+    texts = await askRewrite(sent, language, thisRun);
+  } else if (inOrder.length) { // only paragraphs that are too long for one request are left: one of them at a time
+    targets = [inOrder[0]];
+    sent = [textOf(inOrder[0])];
+    const done = [];
+    for (let left = splitText(sent[0]); left.length;) {
+      const part = fitParagraphs(left);
+      const reply = part.length && await askRewrite(part, language, thisRun);
+      if (!reply) return;
+      done.push(...reply);
+      left = left.slice(part.length);
+    }
+    texts = [done.join(' ')];
+  } else { setStatus(t('No long paragraphs found to rewrite'), 4000); updateToolbar(); return; }
+  if (!texts) return;
+  // Only where the page still shows the text that was sent
+  const same = sent.map((text, i) => targets[i].isConnected && textOf(targets[i]) === text);
+  if (!same.includes(true)) { setStatus(t('The page changed. Press Plain language again'), 6000); updateToolbar(); return; }
+  texts.forEach((text, i) => { if (text && same[i]) replaceText(targets[i], text); });
+  if (speech === 'playing' && targets.includes(reading)) readAgain();
+  setStatus(getTargets().length ? t('This part is rewritten by AI. Press Plain language for the next part') : t('Rewritten by AI. Restore shows the original'), 8000);
+  updateToolbar();
+}
+// The rewritten paragraphs, or null when it did not work or is no longer wanted.
+async function askRewrite(paragraphs, language, thisRun) {
   const key = JSON.stringify([language, paragraphs]);
   if (rewrites.size > 20) rewrites.clear();
   if (!rewrites.has(key)) rewrites.set(key, sendToAi({ action: 'rewrite', paragraphs, language })); // the request itself, so it is never sent twice
   setStatus(t('Rewriting in plain language'));
   const reply = await rewrites.get(key);
   if (!reply.ok) rewrites.delete(key);
-  if (thisRun !== run) return;
-  if (!reply.ok) { setStatus(`${t('Text not rewritten.')} ${t(reply.error)}`, 8000); return; }
-  // Only where the page still shows the text that was sent
-  const same = paragraphs.map((text, i) => targets[i].isConnected && textOf(targets[i]) === text);
-  if (!same.includes(true)) { setStatus(t('The page changed. Press Plain language again'), 6000); updateToolbar(); return; }
-  reply.paragraphs.forEach((text, i) => { if (text && same[i]) replaceText(targets[i], text); });
-  if (speech === 'playing' && targets.slice(0, paragraphs.length).includes(reading)) readAgain();
-  const tooLong = [...document.querySelectorAll('p')].some((el) => el.textContent.length > 7000 && isVisible(el) && !fitParagraphs([textOf(el)]).length);
-  setStatus(getTargets().length ? t('This part is rewritten by AI. Press Plain language for the next part') : tooLong ? t('Rewritten by AI, except a paragraph that is too long. Restore shows the original') : t('Rewritten by AI. Restore shows the original'), 8000);
-  updateToolbar();
+  if (thisRun !== run) return null;
+  if (!reply.ok) setStatus(`${t('Text not rewritten.')} ${t(reply.error)}`, 8000);
+  return reply.ok ? reply.paragraphs : null;
 }
 
 // A quick change for this page only. The settings page changes it for good.
@@ -481,6 +522,10 @@ let focusHeld = 0;   // until then the paragraph chosen with a key stays, whatev
 const CLUTTER = 'aside, nav, [role="complementary"], [role="navigation"], [role="banner"], ins.adsbygoogle, iframe[id*="google_ads"], [id^="div-gpt-ad"], [class~="ad"], [class~="ads"], [class~="advert"]';
 const DIALOGS = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
 
+// A cookie question made of plain boxes: it floats over the page, says so, and has something to press.
+const BANNERS = ['cookie', 'consent'].flatMap((w) => [`[id*="${w}" i]`, `[class*="${w}" i]`]).join(', ');
+const isBanner = (el) => /^(fixed|sticky)$/.test(getComputedStyle(el).position) && isVisible(el)
+  && (el.matches(BANNERS) || /cookie/i.test(el.textContent)) && Boolean(el.querySelector('button, [role="button"], input, a'));
 function clearFocus(names = ['hide', 'dim']) {
   for (const name of names) document.querySelectorAll(`[data-adaptai-${name}]`).forEach((el) => el.removeAttribute(`data-adaptai-${name}`));
 }
@@ -503,12 +548,12 @@ function markFocus() {
   const same = !focusMoved && focusArticle?.isConnected && isVisible(focusArticle) && focusArticle.textContent.trim().length >= 400;
   focusMoved = false;
   if (!same) clearFocus(['hide']);
-  else document.querySelectorAll('[data-adaptai-hide]').forEach((el) => { if (el.querySelector(DIALOGS)) el.removeAttribute('data-adaptai-hide'); }); // one may have opened inside
+  else document.querySelectorAll('[data-adaptai-hide]').forEach((el) => { if (el.querySelector(DIALOGS) || el.matches(BANNERS) || el.querySelector(BANNERS)) el.removeAttribute('data-adaptai-hide'); }); // one may have opened inside
   const article = same ? focusArticle : findArticle();
   focusArticle = article;
   const hide = (el) => {
     // A dialog the site opens must stay usable, and so must anything around the article.
-    if (el.id === HOST_ID || el.hasAttribute('data-adaptai-hide') || el.contains(article) || el.matches(`script, style, link, ${DIALOGS}`) || el.closest(DIALOGS) || [...el.querySelectorAll(DIALOGS)].some(isVisible)) return;
+    if (el.id === HOST_ID || el.hasAttribute('data-adaptai-hide') || el.contains(article) || el.matches(`script, style, link, ${DIALOGS}`) || el.closest(DIALOGS) || [...el.querySelectorAll(DIALOGS)].some(isVisible) || [el, ...el.querySelectorAll(BANNERS)].some(isBanner)) return;
     el.setAttribute('data-adaptai-hide', '');
   };
   if (article) {

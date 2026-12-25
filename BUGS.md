@@ -2,22 +2,19 @@
 
 Every feature was tested on its own, in a real browser or with scripts, on 24 and 25 December 2026. A bug is listed only after it was seen twice. The testers read the code before it was fixed, so file and line numbers are from version 1.7.0.
 
-**Round 1 found 161 bugs: 33 high, 72 medium and 56 low.** They are listed below by feature, and are fixed in version 1.8.0, except for those under "Still open".
+**Round 1 found 161 bugs: 33 high, 72 medium and 56 low.** They are listed below by feature, and are fixed in version 1.8.0.
 
 **Rounds 2 and 3 tested the fixes** and found bugs that were not fully fixed, and new ones that the fixes had caused. The serious ones are fixed too, each with a test: AI features waiting for a frame that never loads, Arabic PDFs read backwards, Focus hiding or flashing text on pages that change, Listen skipping the first post, and page text being sent when a card field was scrolled out of view.
 
-## Still open
+## Limits that stay
 
-| What | Serious |
+All bugs on this list are fixed. Three things cannot be removed completely:
+
+| What | Why |
 | :--- | :--- |
-| Lines that start with a capital letter can become separate paragraphs in narrow PDF columns | Low |
-| Hindi PDFs printed by Chrome lose some joined letters inside the file, which cannot be recovered. Arabic with vowel marks can break into loose letters | Medium |
-| Table rows in a PDF run together | Medium |
-| A numbered title of normal size and more than 12 letters, such as "Exercise number 1", can be taken for a page header when it repeats at the top of three PDF pages | Low |
-| Someone who knows an address can use up its email codes for 15 minutes at a time, and sign-up says when an address has an account | Low |
-| Plain language leaves text alone on sites that put it in plain boxes instead of paragraphs. Listen and Ask do read it | Medium |
-| A cookie banner made of a plain box is hidden while Focus is on | Low |
-| A paragraph of more than about 7,000 characters is not rewritten. The reader is told | Low |
+| Some Hindi PDFs printed by Chrome miss joined letters | The letters are not in the file. The reader now says so |
+| Sign-up says when an address already has an account | Most services do this, because the person has to know they should sign in. Attempts are limited. Forgot your password never says it |
+| Someone who asks from many different internet addresses can use up the 12 codes an hour one email address may get | Without a limit, anybody could flood an inbox. From one address it no longer works |
 
 Not tested: real AI answers, real email, real screen readers, touch screens, online voices, locked PDFs, and PDFs from Word. Hindi and Tamil texts still need a native speaker.
 

@@ -44,10 +44,13 @@ async function read(data, name, mine) {
   $('text').lang = info.Language || (guess?.isReliable && guess.languages[0]?.language.replace('iw', 'he')) || script || '';
   const title = Object.assign(document.createElement('h1'), { textContent: document.title, dir: 'auto', tabIndex: -1 });
   if (blocks[0].heading && blocks[0].text.toLowerCase() === document.title.trim().toLowerCase()) blocks.shift();
-  const missing = broken.map((n) => Object.assign(document.createElement('p'), { textContent: t('Page {0} could not be read, so its text is missing.', n), lang: t.language }));
-  $('text').replaceChildren(title, ...missing, ...blocks.map(({ heading, text }) => {
+  const notes = broken.map((n) => t('Page {0} could not be read, so its text is missing.', n));
+  if (blocks.some((b) => b.text.includes('\0'))) notes.push(t('This PDF does not say what some of its letters are, so a few words are incomplete.'));
+  const missing = notes.map((textContent) => Object.assign(document.createElement('p'), { textContent, lang: t.language }));
+  $('text').replaceChildren(title, ...missing, ...blocks.map(({ heading, text, table }) => {
+    if (table) return showTable(table);
     const el = document.createElement(heading ? 'h2' : 'p');
-    el.textContent = text;
+    el.textContent = text.replaceAll('\0', '');
     el.dir = 'auto';
     return el;
   }));
@@ -57,6 +60,15 @@ async function read(data, name, mine) {
   scrollTo(0, 0);
   title.focus({ preventScroll: true }); // screen readers say which PDF has opened
   addTools();
+}
+
+function showTable(rows) {
+  const table = document.createElement('table');
+  for (const cells of rows) {
+    const row = table.insertRow();
+    for (const text of cells) Object.assign(row.insertCell(), { textContent: text.replaceAll('\0', ''), dir: 'auto' });
+  }
+  return table;
 }
 
 // The same script that runs on websites. Added after the text, so it finds it. Until then this page shows the reader's settings itself.

@@ -117,7 +117,9 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   const aiLimited = createLimiter(30, 60 * 1000); // per account
   const authLimited = createLimiter(20, 15 * 60 * 1000); // per IP, all account actions together
   const guessLimited = createLimiter(50, 3600 * 1000); // wrong passwords per account, from all addresses together
-  const mailLimited = createLimiter(3, 15 * 60 * 1000); // per inbox, so nobody can flood it
+  // Per inbox and sender, so a stranger's requests do not use up the owner's, and in total, so nobody can flood an inbox.
+  const mailLimited = createLimiter(3, 15 * 60 * 1000);
+  const inboxLimited = createLimiter(12, 60 * 60 * 1000);
 
   const sign = (data) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
   // The version changes with the password, which signs out every other device.
@@ -193,10 +195,11 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   }
 
   // Six-digit codes are typed into the extension, so no web pages or links are needed.
-  async function sendCode(id, email, subject) {
-    if (mailLimited(userId(email.replace(/\+[^@]*@/, '@')))) throw fail(429, 'Too many codes sent. Try again in 15 minutes');
+  async function sendCode(codeId, email, subject, from) {
+    const inbox = userId(email.replace(/\+[^@]*@/, '@'));
+    if (mailLimited(`${inbox} ${from}`) || inboxLimited(inbox)) throw fail(429, 'Too many codes sent. Try again in 15 minutes');
     const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
-    saveCode.run(id, sign(`${id}:${code}`), Date.now() + CODE_TTL_MS);
+    saveCode.run(codeId, sign(`${codeId}:${code}`), Date.now() + CODE_TTL_MS);
     if (!mailOn) { console.log(`[mail] not set up. Code for ${email}: ${code}`); return; }
     try {
       await post('https://api.resend.com/emails', { Authorization: `Bearer ${env.RESEND_API_KEY}` }, {
@@ -208,11 +211,11 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
       throw fail(502, 'The email could not be sent. Try again later');
     }
   }
-  function useCode(id, code) {
-    const row = tryCode.get(id, Date.now(), CODE_TRIES);
-    const given = Buffer.from(sign(`${id}:${text(code).trim()}`));
+  function useCode(codeId, code) {
+    const row = tryCode.get(codeId, Date.now(), CODE_TRIES);
+    const given = Buffer.from(sign(`${codeId}:${text(code).trim()}`));
     if (!row || !crypto.timingSafeEqual(given, Buffer.from(row.code))) throw fail(400, 'That code is wrong or too old');
-    dropCode.run(id);
+    dropCode.run(codeId);
   }
   const session = (id, { version, verified }) => ({ token: makeToken(id, version), verified: Boolean(verified) });
   const checkPassword = (password) => {
@@ -237,7 +240,7 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   }
 
   const accountActions = {
-    async signup(id, { password, adult, terms }, email) {
+    async signup(id, { password, adult, terms }, email, _tokenId, from) {
       checkPassword(password);
       // The AI providers do not allow use by under-18s, and Indian law needs a parent's consent for them.
       if (adult !== true || terms !== TERMS_VERSION) throw fail(400, 'Confirm that you are 18 or older and accept the terms');
@@ -245,7 +248,7 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
       const { changes } = addUser.run(id, ...await newPassword(password), new Date().toISOString(), user.verified, terms, user.version);
       if (!changes) throw fail(409, 'That email already has an account. Sign in instead');
       // The account exists either way, so a mail problem is reported next to it, not instead of it.
-      const mailError = mailOn ? await sendCode(id, email, 'Confirm your email for AdaptAI').then(() => undefined, (e) => e.message) : undefined;
+      const mailError = mailOn ? await sendCode(id, email, 'Confirm your email for AdaptAI', from).then(() => undefined, (e) => e.message) : undefined;
       return { ...session(id, user), mailError };
     },
     async login(id, { password }) {
@@ -260,16 +263,18 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
       setVerified.run(id);
       return { ok: true };
     },
-    async forgot(id, _body, email, tokenId) {
-      if (tokenId === id) await sendCode(id, email, 'Your AdaptAI code');
+    async forgot(id, _body, email, tokenId, from) {
+      // The ticket ties a code to whoever asked for it, so a stranger can neither replace it nor use up its tries.
+      const ticket = crypto.randomBytes(16).toString('base64url');
+      if (tokenId === id) await sendCode(id, email, 'Your AdaptAI code', from);
       // The same answer, just as fast, for every other address, so this does not reveal who has an account.
-      else setImmediate(async () => { try { if (findUser.get(id)) await sendCode(id, email, 'Reset your AdaptAI password'); } catch (e) { console.warn('[mail] no code sent:', e.message); } });
-      return { ok: true, mailOff: !mailOn };
+      else setImmediate(async () => { try { if (findUser.get(id)) await sendCode(`${id}.${ticket}`, email, 'Reset your AdaptAI password', from); } catch (e) { console.warn('[mail] no code sent:', e.message); } });
+      return { ok: true, mailOff: !mailOn, ticket };
     },
-    async reset(id, { code, password }) {
+    async reset(id, { code, password, ticket }) {
       checkPassword(password);
       const made = await newPassword(password);
-      useCode(id, code);
+      useCode(`${id}.${text(ticket)}`, code);
       const user = { version: newVersion(), verified: 1 };
       if (!setPassword.run(...made, user.version, id).changes) throw fail(400, 'That code is wrong or too old');
       guessLimited.forget(id);
@@ -282,7 +287,8 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     },
     async delete(id, { password }, _email, tokenId) {
       await signedIn(id, password, 'The password is incorrect', tokenId);
-      for (const table of ['users', 'codes']) db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
+      db.prepare('DELETE FROM users WHERE id = ?').run(id);
+      db.prepare('DELETE FROM codes WHERE substr(id, 1, ?) = ?').run(id.length, id); // with the tickets after it
       db.prepare('DELETE FROM usage WHERE id = ? AND day < ?').run(id, today()); // cleanUp removes today's count tomorrow
       return { ok: true };
     },
@@ -292,10 +298,11 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   async function account(req, action) {
     // Behind a proxy every request shares one address; TRUST_PROXY=1 uses the address the proxy added.
     const forwarded = env.TRUST_PROXY === '1' && String(req.headers['x-forwarded-for'] || '').split(',').at(-1).trim();
-    if (authLimited(network(forwarded || req.socket.remoteAddress))) throw fail(429, 'Too many attempts. Try again in 15 minutes');
+    const from = network(forwarded || req.socket.remoteAddress);
+    if (authLimited(from)) throw fail(429, 'Too many attempts. Try again in 15 minutes');
     const body = await readJson(req);
     if (typeof body.email !== 'string' || !EMAIL_RE.test(body.email)) throw fail(400, 'Enter a valid email address');
-    return accountActions[action](userId(body.email), body, body.email, bearer(req));
+    return accountActions[action](userId(body.email), body, body.email, bearer(req), from);
   }
 
   async function ai(req, task) {

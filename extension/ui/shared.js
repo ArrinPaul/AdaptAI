@@ -143,6 +143,7 @@ function showAccount(container) {
   const NO_MAIL = 'This server cannot send email. Whoever runs it can read the code in its window.';
   let lastReply;
   let busy = false;
+  let ticket; // belongs to the last code asked for
   // Runs one account step. Returns true when it worked, and shows the reason when it did not.
   async function step(name, details, working) {
     if (busy) return false; // a second press would send it twice
@@ -151,6 +152,7 @@ function showAccount(container) {
     const reply = await chrome.runtime.sendMessage({ action: 'account', step: name, email, ...details }).catch(() => null) || { ok: false, error: 'No reply' };
     busy = false;
     lastReply = reply;
+    if (reply.ticket) ticket = reply.ticket;
     say(reply.ok ? reply.mailError || (reply.mailOff ? NO_MAIL : '') : reply.error, !reply.ok || Boolean(reply.mailError || reply.mailOff));
     return reply.ok;
   }
@@ -173,7 +175,7 @@ function showAccount(container) {
   $('code-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = $('auth-code').value;
-    const ok = view === 'reset' ? await step('reset', { code, password: $('new-password').value }, 'Checking') : await step('verify', { code }, 'Checking');
+    const ok = view === 'reset' ? await step('reset', { code, ticket, password: $('new-password').value }, 'Checking') : await step('verify', { code }, 'Checking');
     if (ok) show('form');
   });
   // A reset code also confirms the address, so one kind of code is enough.

@@ -8,12 +8,13 @@ Every feature was tested on its own, in a real browser or with scripts, on 24 an
 
 ## Limits that stay
 
-All bugs on this list are fixed. Two things cannot be removed completely:
+All bugs on this list are fixed. Three things cannot be removed completely:
 
 | What | Why |
 | :--- | :--- |
 | Some Hindi PDFs printed by Chrome miss joined letters | The letters are not in the file. The reader now says so |
 | Sign-up says when an address already has an account | Most services do this, because the person has to know they should sign in. Attempts are limited. Forgot your password never says it |
+| Someone who asks from many different internet addresses can use up the 12 codes an hour one email address may get | Without a limit, anybody could flood an inbox. From one address it no longer works |
 
 Not tested: real AI answers, real email, real screen readers, touch screens, online voices, locked PDFs, and PDFs from Word. Hindi and Tamil texts still need a native speaker.
 

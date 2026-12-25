@@ -24,10 +24,11 @@
     h2:not(:first-child) { margin-top: 36px; }
     fieldset { display: grid; gap: 12px; padding: 0; border: 0; min-width: 0; }
     legend { margin-bottom: 16px; padding: 0; font-weight: 700; font-size: 24px; line-height: 1.25; }
-    .option { display: flex; gap: 16px; align-items: flex-start; padding: 16px 20px; border: 2px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
+    .option { display: flex; min-width: 0; gap: 16px; align-items: flex-start; padding: 16px 20px; border: 2px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
     .option:not(.paint):hover { background: var(--raised); }
     .option:has(:checked) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
     .option input { flex: none; width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--ink); }
+    .option > div { min-width: 0; overflow-wrap: anywhere; }
     .option span { display: block; margin-top: 4px; max-width: 34em; }
     .option:has(:checked) > div > b { background: var(--mark); color: var(--on-mark); box-shadow: 0 0 0 3px var(--mark); border-radius: 1px; }
     /* Samples show their real size, whatever size the page is now. */

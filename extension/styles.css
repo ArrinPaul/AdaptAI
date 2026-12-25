@@ -71,6 +71,5 @@ html[data-adaptai-room]::after { content: ''; display: block; height: var(--adap
 
 /* Focus mode: only the article, and only the paragraph in use at full strength */
 html[data-adaptai~="focus"] [data-adaptai-hide] { display: none !important; }
-html[data-adaptai~="focus"] [data-adaptai-dim] { opacity: .3 !important; transition: opacity .15s ease-out !important; }
+html[data-adaptai~="focus"] [data-adaptai-dim] { opacity: .3 !important; }
 html[data-adaptai~="focus"] [data-adaptai-dim] [data-adaptai-dim] { opacity: 1 !important; }
-@media (prefers-reduced-motion: reduce) { html[data-adaptai~="focus"] [data-adaptai-dim] { transition: none !important; } }

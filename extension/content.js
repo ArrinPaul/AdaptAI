@@ -488,7 +488,9 @@ function markFocus() {
 }
 function focusBlock(current) {
   focused = current;
-  for (const el of focusBlocks) el.toggleAttribute('data-adaptai-dim', el !== current && !el.contains(current));
+  // Only what is on or near the screen: thousands of see-through blocks make a browser stand still.
+  const near = focusBlocks.map((el) => { const { top, bottom } = el.getBoundingClientRect(); return bottom > -2 * innerHeight && top < 3 * innerHeight; });
+  focusBlocks.forEach((el, i) => el.toggleAttribute('data-adaptai-dim', near[i] && el !== current && !el.contains(current)));
 }
 // The paragraph nearest the middle of the window. Works with a mouse wheel, a keyboard or touch.
 function focusOnMiddle() {
@@ -505,8 +507,8 @@ const showBlock = (el) => el.scrollIntoView({ block: 'center', behavior: matchMe
 const mayMoveFocus = () => focusOn && speech !== 'playing' && Date.now() > focusHeld;
 // Capture: many sites scroll a box inside the page, not the page itself.
 document.addEventListener('scroll', () => {
-  if (!mayMoveFocus() || focusTimer) return;
-  focusTimer = setTimeout(() => { focusTimer = null; if (mayMoveFocus()) focusOnMiddle(); }, 80);
+  if (!focusOn || focusTimer) return;
+  focusTimer = setTimeout(() => { focusTimer = null; if (mayMoveFocus()) focusOnMiddle(); else if (focusOn) focusBlock(focused); }, 80);
 }, { passive: true, capture: true });
 for (const type of ['pointerover', 'focusin']) {
   document.addEventListener(type, (e) => {

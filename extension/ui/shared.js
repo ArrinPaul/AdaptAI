@@ -148,7 +148,7 @@ function showAccount(container) {
     if (busy) return false; // a second press would send it twice
     say(working);
     busy = true;
-    const reply = await chrome.runtime.sendMessage({ action: 'account', step: name, email, ...details });
+    const reply = await chrome.runtime.sendMessage({ action: 'account', step: name, email, ...details }).catch(() => null) || { ok: false, error: 'No reply' };
     busy = false;
     lastReply = reply;
     say(reply.ok ? reply.mailError || (reply.mailOff ? NO_MAIL : '') : reply.error, !reply.ok || Boolean(reply.mailError || reply.mailOff));

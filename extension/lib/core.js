@@ -70,7 +70,7 @@
   // Page text is untrusted: cap it, and strip the fence tags so it cannot close the fence.
   function capText(t, max = MAX_TEXT) {
     let s = String(t ?? '').slice(0, max);
-    for (let prev; prev !== s;) { prev = s; s = s.replace(/<\s*\/?\s*page_text[^>]{0,20}>/gi, ''); }
+    for (let prev; prev !== s;) { prev = s; s = s.replace(/<\s*\/?\s*page_text[^>]{0,200}>/gi, ''); }
     return s;
   }
   const fence = (t, max) => `<page_text>\n${capText(t, max)}\n</page_text>`;

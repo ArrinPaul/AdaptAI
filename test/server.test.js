@@ -246,10 +246,11 @@ test('a mail problem at sign-up still gives the account; a server without mail s
 
 test('wrong passwords are limited per account from any number of addresses, and a /64 block counts as one', async (t) => {
   const { call, signup } = await start(t, undefined, { TRUST_PROXY: '1' });
-  await signup();
+  const token = await signup();
   const login = async (from, password) => (await call('/auth/login', { email: 'a@b.co', password }, null, { 'X-Forwarded-For': from })).status;
   for (let i = 0; i < 50; i += 10) assert.deepEqual(new Set(await Promise.all(Array.from({ length: 10 }, (_, j) => login(`10.0.${i}.${j}`, 'wrong-one')))), new Set([401]));
   assert.equal(await login('10.9.9.9', 'password1'), 429);
+  assert.equal((await call('/auth/export', { email: 'a@b.co', password: 'password1' }, token)).status, 200, 'the owner, still signed in, is not locked out');
   const seen = [];
   for (let i = 0; i < 21; i++) seen.push((await call('/auth/login', { email: 'bad' }, null, { 'X-Forwarded-For': `2001:db8::${i + 1}` })).status);
   assert.equal(seen[20], 429);

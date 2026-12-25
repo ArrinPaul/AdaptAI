@@ -45,16 +45,19 @@ function preview() {
 }
 
 $('settings-form').addEventListener('input', preview);
+// A site's own settings, also when they are not in use now. Changing one puts them back in use.
+const settingsOf = (stored) => (site && stored.siteSettings?.[site]) || stored.userProfile;
 // Saves only what was changed, over the newest stored settings, so a change made in another tab is not lost.
 async function save(id) {
   const stored = await chrome.storage.local.get(['userProfile', 'siteSettings']);
   if (id === 'auto-adapt') { await chrome.storage.local.set({ autoAdapt: $(id).checked }); return; }
   const [group, name] = FIELDS[id];
-  const profile = self.AdaptCore.normalizeProfile(self.AdaptCore.profileFor(stored, site));
+  const profile = self.AdaptCore.normalizeProfile(settingsOf(stored));
   profile[group][name] = read()[group][name];
   await chrome.storage.local.set(site ? { siteSettings: { ...stored.siteSettings, [site]: profile } } : { userProfile: profile });
 }
 let saving = Promise.resolve(); // one at a time
+let waiting = 0; // saves on their way: until they are done the controls here are newer than the storage
 let general; // the reader's usual settings: this page always wears those, also when it edits one site
 $('settings-form').addEventListener('change', async (e) => {
   if (e.target.id === 'language') return; // saves itself and reloads
@@ -64,7 +67,8 @@ $('settings-form').addEventListener('change', async (e) => {
     $('save-msg').textContent = t('Saved');
     return;
   }
-  await (saving = saving.then(() => save(e.target.id)));
+  waiting++;
+  try { await (saving = saving.catch(() => {}).then(() => save(e.target.id))); } finally { waiting--; }
   const top = document.activeElement.getBoundingClientRect().top;
   applyToPage(site ? general : read()); // after a slider is let go, so it does not move while being dragged
   preview();
@@ -80,7 +84,10 @@ document.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('clic
 // Changed somewhere else: show it here.
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'local') return;
-  if (changes.userProfile || changes.siteSettings || changes.autoAdapt || changes.aiConsent) show(await chrome.storage.local.get(SHOWN));
+  if (changes.userProfile || changes.siteSettings || changes.autoAdapt || changes.aiConsent) {
+    const stored = await chrome.storage.local.get(SHOWN);
+    if (!waiting) show(stored);
+  }
   if (changes.skipSites || changes.siteSettings) showAllSites();
 });
 // The "Allow AI features" link goes to that switch. For a single site it opens the general settings instead.
@@ -137,7 +144,7 @@ async function showAllSites() {
 const SHOWN = ['userProfile', 'siteSettings', 'autoAdapt', 'backendUrl', 'aiConsent', 'termsAccepted'];
 function show(stored) {
   general = stored.userProfile;
-  fill(self.AdaptCore.profileFor(stored, site));
+  fill(settingsOf(stored));
   $('ai-consent').checked = stored.aiConsent?.version === self.AdaptCore.AI_CONSENT_VERSION;
   $('auto-adapt').checked = stored.autoAdapt !== false;
   preview();

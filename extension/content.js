@@ -1031,7 +1031,7 @@ async function ask(question) {
   const answer = add('a wait', t('Reading the page'));
   const page = pageAsText();
   const reply = page || selectedText
-    ? await sendToAi({ action: 'ask', question, selectedText, language: profile.cognitive.language, pageText: page.slice(0, MAX_PAGE_TEXT) })
+    ? await sendToAi({ action: 'ask', question, selectedText: selectedText.slice(0, 1000), language: profile.cognitive.language, pageText: page.slice(0, MAX_PAGE_TEXT) })
     : { ok: false, error: 'No text found on this page' };
   asking = false;
   answer.className = reply.ok ? 'a' : 'a err';
@@ -1046,7 +1046,8 @@ async function ask(question) {
 // Start, and messages from the popup and shortcuts
 // ---------------------------------------------------------------
 const isPdf = document.contentType === 'application/pdf';
-chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (sender?.tab) return; // from a page, meant for the background. The PDF reader hears those too
   if (!isTop) { if (request.action === 'look' && active) follow(request.look); return; }
   if (request.action === 'get_look') { sendResponse(look()); return; }
   if (isPdf && request.action !== 'get_state') { send({ action: 'open_pdf', url: location.href }); sendResponse({ ok: true }); return; }

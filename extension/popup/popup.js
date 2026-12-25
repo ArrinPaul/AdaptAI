@@ -59,7 +59,8 @@ $('master-toggle').addEventListener('change', async (e) => {
 
 $('site-mode').addEventListener('change', async (e) => {
   const mode = e.target.value;
-  const site = new URL((await activeTab()).url).hostname;
+  const tab = await activeTab();
+  const site = new URL(tab.url || tab.pendingUrl).hostname;
   const { skipSites = [], siteSettings = {}, userProfile } = await chrome.storage.local.get(siteKeys);
   const others = skipSites.filter((s) => s !== site);
   if (mode === 'own') siteSettings[site] = { ...(siteSettings[site] || userProfile), paused: false };

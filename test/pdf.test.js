@@ -44,3 +44,21 @@ test('right-to-left lines stay whole', () => {
   const piece = (str, x, width) => ({ str, x, y: 700, width, size: 10, rtl: true });
   assert.deepEqual(toBlocks([[piece('مرحبا', 300, 40), piece('بكم', 270, 27), { ...piece('هنا', 240, 27), eol: true }]]).map((b) => b.text), ['مرحبا بكم هنا']);
 });
+
+test('Arabic, Hindi and Tamil from PDFs printed by Chrome read as they were written', () => {
+  const pieces = require('./fixtures/chrome-pdf-pieces.json'); // [str, x, y, width, eol, rtl], as pdf.js gave them
+  const text = (l) => toBlocks([pieces[l].map(([str, x, y, width, eol, rtl]) => ({ str, x, y, width, size: 12, eol: Boolean(eol), rtl: Boolean(rtl) }))]).map((b) => b.text).join('|');
+  assert.equal(text('ar'), 'ذهب الولد إلى المدرسة في عام 1945 ثم عاد إلى البيت مع صديقه القديم وجلس يقرأ كتابا طويلا عن تاريخ المدينة والناس فيها.');
+  assert.ok(text('hi').startsWith('किताब की दुकान ताकि')); // the file itself has lost some joined letters after this
+  assert.equal(text('ta'), 'செய்தி கொடுத்தான், பையன் பேசினான்.');
+});
+
+test('split words lose their hyphen, short numbered titles stay, and big documents are quick', () => {
+  const join = (a, b) => toBlocks([[line(a, 700), line(b, 688)]])[0].text;
+  assert.match(join('This was an ex-', 'periment we made.'), /experiment/);
+  const day = (n) => [line(`Day ${n}`, 700, { width: 30 }), line(`We walked ${'abc'[n - 1]} long way that day, and`, 660), line(`slept ${'xyz'[n - 1]} well.`, 648)];
+  assert.equal(toBlocks([day(1), day(2), day(3)]).filter((b) => /^Day \d/.test(b.text)).length, 3);
+  const started = Date.now();
+  toBlocks(Array.from({ length: 300 }, (_, n) => Array.from({ length: 40 }, (_, i) => line(`Some words on line ${n} of the text that is split diffi-`, 700 - i * 12))));
+  assert.ok(Date.now() - started < 3000);
+});

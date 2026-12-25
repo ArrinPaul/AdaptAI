@@ -30,7 +30,7 @@ async function sendToTab(tabId, message) {
 async function explain(tabId, text, title) {
   const t = self.AdaptStrings.translator((await chrome.storage.local.get('language')).language);
   chrome.action.setBadgeBackgroundColor({ tabId, color: '#ffe16b' });
-  chrome.action.setBadgeText({ tabId, text });
+  chrome.action.setBadgeText({ tabId, text: text && t(text) });
   chrome.action.setTitle({ tabId, title: t(title) });
 }
 async function runCommand(command, tab) {
@@ -62,7 +62,8 @@ async function callBackend(path, body, token) {
   }
   const data = await res.json().catch(() => ({}));
   // A late answer about an old sign-in must not end a newer one.
-  if (res.status === 401 && token && (await chrome.storage.local.get('authToken')).authToken === token) await signOut();
+  if (res.status === 401 && token && !/export|delete/.test(path) && // there it means a wrong password
+     (await chrome.storage.local.get('authToken')).authToken === token) await signOut();
   if (!res.ok) throw new Error(data.error || 'The server returned an error');
   return data;
 }
@@ -70,7 +71,7 @@ async function callBackend(path, body, token) {
 // step: signup, login, verify, forgot, reset, export or delete.
 async function account({ step, email, ...details }) {
   // Confirming an address, or asking for another code, is tied to the sign-in on this computer.
-  const { authToken } = ['verify', 'forgot'].includes(step) ? await chrome.storage.local.get('authToken') : {};
+  const { authToken } = ['verify', 'forgot', 'export', 'delete'].includes(step) ? await chrome.storage.local.get('authToken') : {};
   const reply = await callBackend(`/auth/${step}`, { ...details, email, action: undefined }, authToken);
   if (reply.token) await chrome.storage.local.set({ authToken: reply.token, authEmail: email.toLowerCase(), authVerified: reply.verified });
   if (step === 'verify') await chrome.storage.local.set({ authVerified: true });

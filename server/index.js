@@ -36,13 +36,15 @@ function createLimiter(max, windowMs) {
   const hits = new Map();
   // Forget keys (some are internet addresses) once their window has passed.
   setInterval(() => { for (const [k, t] of hits) if (Date.now() - t.at(-1) > windowMs) hits.delete(k); }, windowMs).unref();
-  return (key, count = true) => {
+  const limited = (key, count = true) => {
     const now = Date.now();
     const recent = (hits.get(key) || []).filter((t) => now - t < windowMs);
     if (recent.length >= max) return true;
     if (count) hits.set(key, [...recent, now]);
     return false;
   };
+  limited.forget = (key) => hits.delete(key);
+  return limited;
 }
 
 function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS_FILE || path.join(__dirname, 'users.db') } = {}) {
@@ -208,7 +210,7 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   }
   function useCode(id, code) {
     const row = tryCode.get(id, Date.now(), CODE_TRIES);
-    const given = Buffer.from(sign(`${id}:${String(code).trim()}`));
+    const given = Buffer.from(sign(`${id}:${text(code).trim()}`));
     if (!row || !crypto.timingSafeEqual(given, Buffer.from(row.code))) throw fail(400, 'That code is wrong or too old');
     dropCode.run(id);
   }
@@ -222,8 +224,9 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     return [salt, await hash(password.normalize('NFC'), salt)];
   }
   // Returns the account as it was when its password was checked, so a reset at the same moment still wins.
-  async function signedIn(id, password, message) {
-    if (guessLimited(id, false)) throw fail(429, 'Too many wrong passwords for this account. Try again in an hour, or reset the password');
+  // A stranger can fill the limit, so it does not stop a device that is signed in, and a reset clears it.
+  async function signedIn(id, password, message, tokenId) {
+    if (tokenId !== id && guessLimited(id, false)) throw fail(429, 'Too many wrong passwords for this account. Try again in an hour, or reset the password');
     const user = findUser.get(id);
     // Always hash, so timing does not reveal whether the account exists.
     const given = Buffer.from(await hash(text(password).slice(0, 200).normalize('NFC'), user ? user.salt : '0'.repeat(32)));
@@ -268,15 +271,16 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
       useCode(id, code);
       const user = { version: newVersion(), verified: 1 };
       if (!setPassword.run(...made, user.version, id).changes) throw fail(400, 'That code is wrong or too old');
+      guessLimited.forget(id);
       return session(id, user);
     },
     // Everything held about a person, for their right to see it.
-    async export(id, { password }) {
-      const { created, verified, terms } = await signedIn(id, password, 'The password is incorrect');
+    async export(id, { password }, _email, tokenId) {
+      const { created, verified, terms } = await signedIn(id, password, 'The password is incorrect', tokenId);
       return { data: { created, emailConfirmed: Boolean(verified), termsAccepted: terms, aiRequestsPerDay: listUsage.all(id), note: 'Your email address is stored only as a one-way code, and your password only as a salted hash. Page text, questions and answers are not stored.' } };
     },
-    async delete(id, { password }) {
-      await signedIn(id, password, 'The password is incorrect');
+    async delete(id, { password }, _email, tokenId) {
+      await signedIn(id, password, 'The password is incorrect', tokenId);
       for (const table of ['users', 'codes']) db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
       db.prepare('DELETE FROM usage WHERE id = ? AND day < ?').run(id, today()); // cleanUp removes today's count tomorrow
       return { ok: true };

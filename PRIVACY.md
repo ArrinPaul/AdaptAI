@@ -39,6 +39,7 @@ Each AI request goes to the AdaptAI server and then to one of the AI services be
 | :--- | :--- | :--- |
 | Google Gemini | The text of an AI request | [Google's terms](https://ai.google.dev/gemini-api/terms) |
 | Groq | The same, when Gemini is not available | [Groq's data page](https://console.groq.com/docs/your-data) |
+| Fly.io | Hosts the server, so everything above passes through it | [Fly.io's privacy policy](https://fly.io/legal/privacy-policy/) |
 | Resend | Your email address, to deliver a code | [Resend's privacy policy](https://resend.com/legal/privacy-policy) |
 
 **They do not receive your name or account from us with an AI request.** They may process data outside your country, including in the United States. We share data with nobody else, unless the law requires it.
@@ -59,7 +60,7 @@ Internet addresses are held in memory for up to half an hour to stop password gu
 ## Your rights
 
 - **See your data:** AdaptAI menu, Account, **Download my data**.
-- **Delete it:** AdaptAI menu, Account, **Delete account**. It is removed at once, except today's count of AI requests, which goes when the day ends.
+- **Delete it:** AdaptAI menu, Account, **Delete account**. It is removed at once, except today's count of AI requests, which goes when the day ends. The server's automatic backups keep a copy for up to 5 days.
 - **Correct it:** to change your email address, delete the account and make a new one.
 - **Say no:** turn off AI features at any time.
 - **Complain:** contact us first if you can. You can also complain to your data protection authority. In India that is the Data Protection Board.

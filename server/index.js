@@ -50,8 +50,8 @@ function createLimiter(max, windowMs) {
 function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS_FILE || path.join(__dirname, 'users.db') } = {}) {
   const secret = env.TOKEN_SECRET;
   if (!secret || secret.length < 16 || secret.startsWith('change-me')) throw new Error('Set TOKEN_SECRET to 16+ random characters');
-  const geminiModel = env.GEMINI_MODEL || 'gemini-2.5-flash';
-  const groqModel = env.GROQ_MODEL || 'llama-3.3-70b-versatile';
+  const geminiModel = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  const groqModel = env.GROQ_MODEL || 'openai/gpt-oss-120b';
 
   const perUserDaily = Number(env.DAILY_PER_USER) || 100;
   const totalDaily = Number(env.DAILY_TOTAL) || 2000; // the spending cap: AI requests a day for everyone together
@@ -152,13 +152,15 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
         { 'x-goog-api-key': env.GEMINI_API_KEY }, {
           systemInstruction: { parts: [{ text: systemInstruction }] },
           contents: [{ role: 'user', parts: [{ text: userContent }] }],
-          generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : {},
+          generationConfig: json ? { responseMimeType: 'application/json' } : {},
         });
-      return data.candidates[0].content.parts[0].text;
+      return data.candidates[0].content.parts.filter((part) => !part.thought).map((part) => part.text || '').join('');
     },
     async groq({ systemInstruction, userContent }, json) {
       const data = await post('https://api.groq.com/openai/v1/chat/completions', { Authorization: `Bearer ${env.GROQ_API_KEY}` }, {
         model: groqModel,
+        // This model thinks first. Its thoughts stay out of the answer.
+        ...(groqModel.startsWith('openai/gpt-oss') ? { include_reasoning: false, reasoning_effort: 'low' } : {}),
         messages: [{ role: 'system', content: systemInstruction }, { role: 'user', content: userContent }],
         ...(json ? { response_format: { type: 'json_object' } } : {}),
       });
@@ -296,8 +298,10 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   const today = () => new Date().toISOString().slice(0, 10);
   const bearer = (req) => verifyToken((req.headers.authorization || '').replace(/^Bearer /, ''));
   async function account(req, action) {
-    // Behind a proxy every request shares one address; TRUST_PROXY=1 uses the address the proxy added.
-    const forwarded = env.TRUST_PROXY === '1' && String(req.headers['x-forwarded-for'] || '').split(',').at(-1).trim();
+    // Behind a proxy every request seems to come from the proxy. Hosts name the real address in a header of their own,
+    // which visitors cannot set (CLIENT_IP_HEADER). TRUST_PROXY=1 uses the last address in X-Forwarded-For instead.
+    const forwarded = env.CLIENT_IP_HEADER ? String(req.headers[env.CLIENT_IP_HEADER.toLowerCase()] || '').trim()
+      : env.TRUST_PROXY === '1' && String(req.headers['x-forwarded-for'] || '').split(',').at(-1).trim();
     const from = network(forwarded || req.socket.remoteAddress);
     if (authLimited(from)) throw fail(429, 'Too many attempts. Try again in 15 minutes');
     const body = await readJson(req);
@@ -349,7 +353,8 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
     'POST /ai/explain': (req) => ai(req, 'explain'),
   };
 
-  const server = http.createServer(async (req, res) => {
+  // A request that trickles in must not hold a place for minutes.
+  const server = http.createServer({ requestTimeout: 20000, headersTimeout: 10000, connectionsCheckingInterval: 5000 }, async (req, res) => {
     const origin = req.headers.origin || '';
     // Browsers may call this API from extensions only. A web page cannot send JSON without asking first,
     // and is refused here even if it tries.
@@ -379,17 +384,37 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   return server;
 }
 
-module.exports = { createApp };
+// What a server that other people can reach may not start without.
+function missingForPublic(env) {
+  const long = (value) => (value || '').length >= 32;
+  return [
+    !long(env.TOKEN_SECRET) && 'TOKEN_SECRET: 32 or more random characters',
+    !long(env.DATA_KEY) && 'DATA_KEY: 32 or more random characters. Never change it later',
+    env.DATA_KEY && env.DATA_KEY === env.TOKEN_SECRET && 'DATA_KEY must differ from TOKEN_SECRET',
+    !(env.GEMINI_API_KEY || env.GROQ_API_KEY) && 'GEMINI_API_KEY or GROQ_API_KEY',
+    !(env.RESEND_API_KEY && env.MAIL_FROM) && 'RESEND_API_KEY and MAIL_FROM: without email, anyone can sign up with any address',
+    env.NODE_TLS_REJECT_UNAUTHORIZED === '0' && 'remove NODE_TLS_REJECT_UNAUTHORIZED: with it, keys and text can be read on the way',
+  ].filter(Boolean);
+}
+
+module.exports = { createApp, missingForPublic };
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8787;
   const host = process.env.HOST || '127.0.0.1'; // set HOST=0.0.0.0 when a proxy or container needs it
-  if (host !== '127.0.0.1' && !(process.env.RESEND_API_KEY && process.env.MAIL_FROM)) console.warn('Email is not set up: anyone can sign up with any address. Set RESEND_API_KEY and MAIL_FROM');
+  const missing = host === '127.0.0.1' ? [] : missingForPublic(process.env);
+  if (missing.length) {
+    console.error(`Not started. This server can be reached by others, so it still needs:\n- ${missing.join('\n- ')}`);
+    process.exit(1);
+  }
   // On your own computer a secret is made once and kept, so accounts survive a restart.
   if (!process.env.TOKEN_SECRET && host === '127.0.0.1') {
     const file = path.join(__dirname, '.local-secret');
     if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
     process.env.TOKEN_SECRET = fs.readFileSync(file, 'utf8');
   }
-  createApp().listen(port, host, () => console.log(`AdaptAI backend on http://${host}:${port}`));
+  const server = createApp();
+  server.listen(port, host, () => console.log(`AdaptAI backend on http://${host}:${port}`));
+  // The host sends SIGTERM before each update: finish what is running, then close the database.
+  process.on('SIGTERM', () => { server.close(() => process.exit(0)); server.closeIdleConnections(); });
 }

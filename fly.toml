@@ -1,0 +1,35 @@
+# Hosting on fly.io. See "Hosting the backend" in README.md.
+app = 'adaptai-reader'
+primary_region = 'bom'
+
+[env]
+  # Fly's proxy sets this one itself, so it is the real address of the visitor.
+  CLIENT_IP_HEADER = 'fly-client-ip'
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = 'off'
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = 'requests'
+    soft_limit = 100
+    hard_limit = 200
+
+  [[http_service.checks]]
+    path = '/health'
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '10s'
+
+# One machine only: accounts are in one file, and short-term limits in memory.
+[mounts]
+  source = 'data'
+  destination = '/data'
+  initial_size = '1gb'
+  snapshot_retention = 5
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  memory = '256mb'

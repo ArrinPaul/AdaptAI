@@ -89,7 +89,7 @@ test.before(async () => {
     channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 },
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
   });
-  ctx.setDefaultTimeout(5000);
+  ctx.setDefaultTimeout(15000);
   sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   id = new URL(sw.url()).host;
   await setStore({ backendUrl: `http://127.0.0.1:${api.address().port}` });

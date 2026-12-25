@@ -97,7 +97,8 @@ const handlers = {
   sign_out: signOut,
   // Is there a password or card form in a frame of this page? Each frame looks for itself.
   check_frames: async (_message, tabId) => {
-    const results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => Boolean(self.adaptaiIsPrivate?.()) });
+    // Does not wait for frames that are still loading: some never finish. Without an answer the text is not sent.
+    const results = await Promise.race([new Promise((_, no) => { setTimeout(no, 3000, new Error('No reply')); }), chrome.scripting.executeScript({ injectImmediately: true, target: { tabId, allFrames: true }, func: () => Boolean(self.adaptaiIsPrivate?.()) })]);
     return { private: results.some((r) => r.result) };
   },
   open_pdf: ({ url }) => { chrome.tabs.create({ url: `pdf/reader.html?src=${encodeURIComponent(url)}` }); return Promise.resolve(); },

@@ -27,17 +27,19 @@ const PAGES = {
     <ul><li>Outer item<ul><li>Inner item</li></ul></li></ul><table><tr><td>Price</td><td>40 euros</td></tr></table><p style="display:none">Secret text</p></article>`),
   '/focus': doc(`<main hidden>${`<p>${WORDS}</p>`.repeat(20)}</main><div id="box" style="height:400px;overflow:auto"><main>${Array.from({ length: 12 }, (_, i) => `<p id="p${i}" style="min-height:60px">Paragraph ${i}. ${WORDS} <a href="#x">link</a></p>`).join('')}</main></div><div id="dialog" role="dialog" style="display:none">Cookies?</div>`),
   '/ask': doc(`<main><p id="one">The committee met. It chose a new treasurer on Tuesday. <a href="/minutes">Read the minutes</a> for the rest of it.</p><table><tr><td>Price</td><td>40 euros</td></tr></table><input id="field" value="passport"></main>`),
+  '/first': doc(`<div class="t"><a href="/x">A headline that is long enough to be one</a></div><div id="post">Bring papers. <ul><li>Take out part A</li></ul>Then close the box.</div><p id="clock">0</p>${`<p>${WORDS}</p>`.repeat(9)}`),
+  '/stuck': doc(`<main><p>${WORDS} ${WORDS}</p></main><iframe src="/never" width="300" height="100"></iframe>`),
   '/signin': doc('<input type="password">'),
   '/private': doc(`<main><p>${WORDS} ${WORDS}</p><iframe src="/signin" width="300" height="100"></iframe></main>`),
 };
 let ctx, sw, site, base;
 const setup = (visual = {}, more = {}) => sw.evaluate(async (v) => { await chrome.storage.local.clear(); await chrome.storage.local.set(v); }, { autoAdapt: false, userProfile: { visual: { theme: 'page', fontScale: 1, ...visual }, cognitive: {}, motor: {}, ...more } });
-const open = async (url) => { const p = await ctx.newPage(); await p.goto(base + url); await p.locator('#adapt-btn').waitFor(); return p; };
+const open = async (url) => { const p = await ctx.newPage(); await p.goto(base + url, { waitUntil: 'commit' }); await p.locator('#adapt-btn').waitFor(); return p; };
 const adapted = (p, on = true) => p.waitForFunction((v) => document.documentElement.hasAttribute('data-adaptai') === v, on);
 const css = (p, sel, name, pseudo) => p.evaluate(([s, n, ps]) => getComputedStyle(document.querySelector(s), ps)[n], [sel, name, pseudo]);
 
 test.before(async () => {
-  site = http.createServer((q, r) => { r.setHeader('Content-Type', 'text/html; charset=utf-8'); r.end(PAGES[q.url] || ''); });
+  site = http.createServer((q, r) => { r.setHeader('Content-Type', 'text/html; charset=utf-8'); if (q.url !== '/never') r.end(PAGES[q.url] || ''); });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${site.address().port}`;
   ctx = await chromium.launchPersistentContext(fs.mkdtempSync(path.join(os.tmpdir(), 'adaptai-')), { channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 }, args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] });
@@ -250,4 +252,32 @@ test('settings: two open tabs do not undo each other, and a new server address s
   await a.waitForFunction(() => document.getElementById('server-msg').textContent);
   assert.deepEqual(await sw.evaluate(() => chrome.storage.local.get(['authToken', 'backendUrl'])), {});
   await a.close(); await b.close();
+});
+
+test('Listen starts with the first post, reads around a list in order, and Focus does not flash when a clock ticks', async () => {
+  await setup();
+  const p = await open('/first');
+  await p.bringToFront(); await inPage('mute');
+  await p.click('#listen-btn'); await p.locator('#stop-btn').waitFor();
+  assert.deepEqual((await inPage('all')).slice(0, 4), ['A headline that is long ', 'Bring papers.', 'Take out part A', 'Then close the box.']);
+  await p.click('#focus-btn');
+  await p.waitForFunction(() => document.querySelectorAll('[data-adaptai-dim]').length > 3);
+  const flashes = await p.evaluate(() => new Promise((done) => {
+    let n = 0; new MutationObserver((c) => { n += c.length; }).observe(document.body, { subtree: true, attributeFilter: ['data-adaptai-dim', 'data-adaptai-hide'] });
+    for (let i = 1; i < 4; i++) setTimeout(() => { document.getElementById('clock').textContent = i; document.body.append(document.createElement('hr')); }, i * 300);
+    setTimeout(() => done(n), 2000);
+  }));
+  assert.equal(flashes, 0);
+  await p.close();
+});
+
+test('AI works while a frame of the page never finishes loading, and typed words are never quoted', async () => {
+  await withAi(); await agree();
+  const p = await open('/stuck');
+  await p.click('#assistant-btn'); await p.fill('#adaptai-assistant-input', 'Hello there'); await p.keyboard.press('Control+A');
+  await p.waitForTimeout(400);
+  assert.equal(await p.locator('#quote').isVisible(), false);
+  await p.keyboard.press('Enter');
+  await p.getByText('About Hello there').waitFor();
+  await p.close();
 });

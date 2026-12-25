@@ -20,11 +20,11 @@ let dismissed = false;   // the reader pressed Restore, so leave this page alone
 let profile = normalizeProfile();
 let run = 0;             // goes up on every adapt/restore, so a late AI reply is ignored
 let starting = null;     // set while Adapt waits for the settings, so a second press can undo it
-let rewriting = false;
+let rewriting = null;
 let pageTheme = null;    // colours chosen in the toolbar, for this page only
 const rewrites = new Map(); // what the AI wrote before, so adapting again does not call it again
 
-const isVisible = (el) => (el.checkVisibility ? el.checkVisibility() : true);
+const isVisible = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : true);
 
 // Paragraphs and prose list items worth rewriting, and not rewritten yet. Media, code and controls are never touched.
 function getTargets() {
@@ -144,7 +144,7 @@ function onChanges(changes) {
   const lost = (root.dataset.adaptai || '') !== wanted() || Object.entries(sizes).some(([k, v]) => root.style.getPropertyValue(k) !== String(v));
   if (lost && mayRepair()) { showFlags(); return; }
   // Something new, or another article shown in place of the first
-  if (focusOn && !focusRefresh && changes.some((c) => c.addedNodes.length || (c.type === 'attributes' && c.target !== root && (c.target.matches(ARTICLES) || c.target.querySelector(ARTICLES))))) {
+  if (focusOn && !focusRefresh && changes.some((c) => (c.addedNodes.length && !focusBlocks.includes(c.target)) || (c.type === 'attributes' && c.target !== root && (c.target.matches(ARTICLES) || c.target.querySelector(ARTICLES))))) {
     focusRefresh = setTimeout(() => { focusRefresh = null; if (focusOn) markFocus(); }, 500);
   }
   if (adapted && profile.cognitive.simplifyText && !plainTimer && changes.some((c) => c.addedNodes.length)) { // there may be new text to rewrite
@@ -224,7 +224,7 @@ function restoreText() {
 
 function restorePage() {
   starting = null;
-  rewriting = false;
+  rewriting = null;
   pageTheme = null;
   adapted = false;
   automatic = false;
@@ -278,8 +278,8 @@ async function toggleAdapt() {
 // Sends page text to the AI, so it runs only when the reader presses Adapt or Plain language.
 async function rewritePage() {
   if (rewriting) return;
-  rewriting = true;
-  try { await rewriteOnce(); } finally { rewriting = false; }
+  const mine = rewriting = {};
+  try { await rewriteOnce(); } finally { if (rewriting === mine) rewriting = null; }
 }
 async function rewriteOnce() {
   const { language } = profile.cognitive;
@@ -292,20 +292,20 @@ async function rewriteOnce() {
   if (!paragraphs.length) { setStatus(t('No long paragraphs found to rewrite'), 4000); updateToolbar(); return; }
   const thisRun = ++run;
   const key = JSON.stringify([language, paragraphs]);
-  if (!rewrites.has(key)) {
-    setStatus(t('Rewriting in plain language'));
-    const reply = await sendToAi({ action: 'rewrite', paragraphs, language });
-    if (thisRun !== run) return;
-    if (!reply.ok) { setStatus(`${t('Text not rewritten.')} ${t(reply.error)}`, 8000); return; }
-    if (rewrites.size > 20) rewrites.clear();
-    rewrites.set(key, reply.paragraphs);
-  }
+  if (rewrites.size > 20) rewrites.clear();
+  if (!rewrites.has(key)) rewrites.set(key, sendToAi({ action: 'rewrite', paragraphs, language })); // the request itself, so it is never sent twice
+  setStatus(t('Rewriting in plain language'));
+  const reply = await rewrites.get(key);
+  if (!reply.ok) rewrites.delete(key);
+  if (thisRun !== run) return;
+  if (!reply.ok) { setStatus(`${t('Text not rewritten.')} ${t(reply.error)}`, 8000); return; }
   // Only where the page still shows the text that was sent
   const same = paragraphs.map((text, i) => targets[i].isConnected && textOf(targets[i]) === text);
   if (!same.includes(true)) { setStatus(t('The page changed. Press Plain language again'), 6000); updateToolbar(); return; }
-  rewrites.get(key).forEach((text, i) => { if (text && same[i]) replaceText(targets[i], text); });
+  reply.paragraphs.forEach((text, i) => { if (text && same[i]) replaceText(targets[i], text); });
   if (speech === 'playing' && targets.slice(0, paragraphs.length).includes(reading)) readAgain();
-  setStatus(getTargets().length ? t('This part is rewritten by AI. Press Plain language for the next part') : t('Rewritten by AI. Restore shows the original'), 8000);
+  const tooLong = [...document.querySelectorAll('p')].some((el) => el.textContent.length > 7000 && isVisible(el) && !fitParagraphs([textOf(el)]).length);
+  setStatus(getTargets().length ? t('This part is rewritten by AI. Press Plain language for the next part') : tooLong ? t('Rewritten by AI, except a paragraph that is too long. Restore shows the original') : t('Rewritten by AI. Restore shows the original'), 8000);
   updateToolbar();
 }
 
@@ -339,7 +339,9 @@ async function send(message) {
 // shown as plain text, and fields inside web components.
 const PRIVATE = 'input[type="password"], input[autocomplete*="cc-" i], input[autocomplete*="password" i], input[autocomplete~="one-time-code" i]' + ['passw', 'cardnumber', 'card-number', 'card_number', 'cvv', 'cvc'].map((w) => `, input[name*="${w}" i], input[id*="${w}" i]`).join('');
 function hasPrivateField(root = document) {
-  if ([...root.querySelectorAll(PRIVATE)].some(isVisible)) return true;
+  // A sign-in box that is parked outside the page is not in use.
+  const onPage = (el) => { const r = el.getBoundingClientRect(); return r.right + scrollX >= 0 && r.bottom + scrollY >= 0; };
+  if ([...root.querySelectorAll(PRIVATE)].some((el) => isVisible(el) && onPage(el))) return true;
   return [...root.querySelectorAll('*')].some((el) => {
     const inside = el.localName.includes('-') ? chrome.dom?.openOrClosedShadowRoot(el) : el.shadowRoot;
     return Boolean(inside) && el.id !== HOST_ID && hasPrivateField(inside);
@@ -401,23 +403,32 @@ function isReadable(el, chosen) { // text the reader selected is read wherever i
   const skip = !chosen && el.closest(NOT_READ);
   return !skip || (skip.localName === 'button' && Boolean(skip.closest('h1, h2, h3, h4, h5, h6'))); // headings that open and close
 }
-// Every block with text of its own, in reading order, and how long that text is.
+// The text of the page in reading order: { el, nodes, length }. `el` is the block the text belongs to. It comes back
+// a second time when its text goes on after a block inside it. A null node is a line break.
 function textBlocks(root, range) {
-  const blocks = new Map(), known = new Map();
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const found = [], known = new Map(), totals = new Map();
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let last = null;
   while (walk.nextNode()) {
     const node = walk.currentNode, parent = node.parentElement;
-    if (!/\S/.test(node.data) || (range && !range.intersectsNode(node))) continue;
+    if (node.nodeType === 1) { if (node.localName === 'br') last?.nodes.push(null); continue; }
+    if (range && !range.intersectsNode(node)) continue;
     if (!known.has(parent)) known.set(parent, isReadable(parent, range) ? blockOf(parent) : null);
-    const el = known.get(parent);
-    if (el) blocks.set(el, (blocks.get(el) || 0) + node.data.trim().length);
+    const el = known.get(parent), length = node.data.trim().length;
+    if (!el || (!length && last?.el !== el)) continue;
+    if (last?.el !== el) found.push(last = { el, nodes: [], length: 0 });
+    last.nodes.push(node);
+    last.length += length;
+    totals.set(el, (totals.get(el) || 0) + length);
   }
-  if (range) return blocks;
-  for (const [el, length] of blocks) { // boxes that hold only links are menus
-    if (length < 2) blocks.delete(el);
-    else if (!el.matches(BLOCKS) && (el.closest('a') || [...el.querySelectorAll('a')].reduce((n, link) => n + link.textContent.trim().length, 0) >= length)) blocks.delete(el);
+  if (range) return found;
+  const plain = (text) => text.replace(/[^\p{L}\p{N}]/gu, '').length;
+  const isMenu = new Map(); // a short box that holds only links. A headline is a link too, but longer
+  for (const [el, length] of totals) {
+    isMenu.set(el, length < 2 || (length < 25 && !el.matches(BLOCKS)
+      && (Boolean(el.closest('a')) || [...el.querySelectorAll('a')].reduce((n, link) => n + plain(link.textContent), 0) >= plain(el.textContent))));
   }
-  return blocks;
+  return found.filter(({ el }) => !isMenu.get(el));
 }
 
 // The element that holds the article, or all the articles of a page with several. Null when there is none.
@@ -425,38 +436,41 @@ function findArticle(blocks = textBlocks(document.body)) {
   const sizes = new Map();
   let total = 0;
   const count = (el, length) => { for (let box = el.closest(ARTICLES); box; box = box.parentElement?.closest(ARTICLES)) sizes.set(box, (sizes.get(box) || 0) + length); };
-  for (const [el, length] of blocks) count(el, length);
+  for (const { el, length } of blocks) count(el, length);
   const most = Math.max(0, ...sizes.values());
   if (most < 400) return null;
-  const big = [...sizes].filter(([, n]) => n >= most * 0.2).map(([el]) => el);
-  let found = big[0];
+  // Stories listed outside the main part of the page are links to other pages, not part of this one.
+  const main = [...sizes].filter(([el, n]) => n >= 400 && el.matches('main, [role="main"]')).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const big = [...sizes].filter(([el, n]) => n >= most * 0.2 && (!main || main.contains(el))).map(([el]) => el);
+  let found = big[0] || main;
   while (!big.every((el) => found.contains(el))) found = found.parentElement;
-  for (const [el, length] of blocks) if (found.contains(el)) total += length;
+  for (const { el, length } of blocks) if (found.contains(el)) total += length;
   // Prefer the smallest one that still holds nearly all of the text.
   return big.filter((el) => sizes.get(el) >= total * 0.9).at(-1) || found;
 }
 function getReadable() {
   const blocks = textBlocks(document.body);
   const article = findArticle(blocks);
-  return [...blocks.keys()].filter((el) => !article || article.contains(el));
+  return blocks.filter(({ el }) => !article || article.contains(el));
 }
 
 let focusOn = false;
 let focusBlocks = [];
 let focused = null;  // the paragraph in focus
+let focusArticle = null;
 let focusTimer;
 let focusHeld = 0;   // until then the paragraph chosen with a key stays, whatever scrolls or passes under the pointer
 const CLUTTER = 'aside, nav, [role="complementary"], [role="navigation"], [role="banner"], ins.adsbygoogle, iframe[id*="google_ads"], [id^="div-gpt-ad"], [class~="ad"], [class~="ads"], [class~="advert"]';
 const DIALOGS = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
 
-function clearFocus() {
-  for (const name of ['hide', 'dim']) document.querySelectorAll(`[data-adaptai-${name}]`).forEach((el) => el.removeAttribute(`data-adaptai-${name}`));
+function clearFocus(names = ['hide', 'dim']) {
+  for (const name of names) document.querySelectorAll(`[data-adaptai-${name}]`).forEach((el) => el.removeAttribute(`data-adaptai-${name}`));
 }
 function setFocus(on) {
   focusOn = on;
   clearFocus();
   focusBlocks = [];
-  focused = null;
+  focused = focusArticle = null;
   flags = flags.filter((f) => f !== 'focus');
   if (on) {
     markFocus();
@@ -467,11 +481,15 @@ function setFocus(on) {
   updateToolbar();
 }
 function markFocus() {
-  clearFocus(); // the page may have changed: measure it as it is without focus
-  const article = findArticle();
+  // The page changed, but the article is still there: only look at what is new. Clearing it all would make the page flash.
+  const same = focusArticle?.isConnected && isVisible(focusArticle);
+  if (!same) clearFocus(['hide']);
+  else document.querySelectorAll('[data-adaptai-hide]').forEach((el) => { if (el.querySelector(DIALOGS)) el.removeAttribute('data-adaptai-hide'); }); // one may have opened inside
+  const article = same ? focusArticle : findArticle();
+  focusArticle = article;
   const hide = (el) => {
     // A dialog the site opens must stay usable, and so must anything around the article.
-    if (el.id === HOST_ID || el.contains(article) || el.matches(`script, style, link, ${DIALOGS}`) || el.closest(DIALOGS) || [...el.querySelectorAll(DIALOGS)].some(isVisible)) return;
+    if (el.id === HOST_ID || el.hasAttribute('data-adaptai-hide') || el.contains(article) || el.matches(`script, style, link, ${DIALOGS}`) || el.closest(DIALOGS) || [...el.querySelectorAll(DIALOGS)].some(isVisible)) return;
     el.setAttribute('data-adaptai-hide', '');
   };
   if (article) {
@@ -481,7 +499,9 @@ function markFocus() {
     }
     article.querySelectorAll(CLUTTER).forEach(hide);
   }
-  focusBlocks = getReadable();
+  const blocks = new Set(textBlocks(article || document.body).map(({ el }) => el));
+  for (const el of focusBlocks) if (!blocks.has(el)) el.removeAttribute('data-adaptai-dim');
+  focusBlocks = [...blocks];
   if (speech === 'playing' && focusBlocks.includes(reading)) focusBlock(reading);
   else if (focusBlocks.includes(focused)) focusBlock(focused);
   else focusOnMiddle();
@@ -514,7 +534,9 @@ for (const type of ['pointerover', 'focusin']) {
   document.addEventListener(type, (e) => {
     if (!mayMoveFocus()) return;
     const el = focusBlocks.findLast((b) => b.contains(e.target));
-    if (el) focusBlock(el);
+    if (!el) return;
+    if (type === 'focusin') focusHeld = Date.now() + 600; // moving to a link often scrolls the page as well
+    focusBlock(el);
   }, { passive: true });
 }
 // Scrolling cannot reach every paragraph of a short page, so the keyboard can also step through them.
@@ -538,16 +560,12 @@ let readAgain = null;
 let speechRun = 0;   // goes up when reading stops, so late events from the old run are ignored
 function setSpeech(state) { speech = state; updateToolbar(); }
 
-// The text of a block (or the selected part of it), and a way back from a position in it to the page.
-// Blocks inside it are read on their own, so they are left out.
-function mapText(container, selection) {
+// The text of one block (or the selected part of it), and a way back from a position in it to the page.
+function mapText({ nodes }, selection) {
   const parts = [];
   let text = '';
-  const walk = document.createTreeWalker(container, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  while (walk.nextNode()) {
-    const node = walk.currentNode;
-    if (node.nodeType === 1) { if (node.localName === 'br' && text) text += ' '; continue; }
-    if ((selection && !selection.intersectsNode(node)) || !isReadable(node.parentElement, selection) || blockOf(node.parentElement) !== container) continue;
+  for (const node of nodes) {
+    if (!node) { if (text) text += ' '; continue; }
     const from = selection && node === selection.startContainer ? selection.startOffset : 0;
     const to = selection && node === selection.endContainer ? selection.endOffset : node.length;
     if (to <= from) continue;
@@ -600,10 +618,14 @@ async function toggleSpeech() {
   const range = selection.rangeCount && selection.toString().trim() ? selection.getRangeAt(0).cloneRange() : null;
   const around = range && (range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement);
   // Start from the paragraph on screen, not from the top of a page that is already half read.
-  let blocks = range ? [...textBlocks(blockOf(around), range).keys()] : getReadable();
+  let blocks = range ? textBlocks(blockOf(around), range) : getReadable();
   if (!range) {
-    // A box around other blocks is always partly on screen, so it does not count as the first one.
-    const first = blocks.findIndex((el, i) => el.getBoundingClientRect().bottom > 0 && !el.contains(blocks[i + 1] || null) && !el.contains(blocks[i - 1] || null));
+    // A box around other blocks is always partly on screen, so there its own text counts.
+    const first = blocks.findIndex((block, i) => {
+      const around = [blocks[i - 1], blocks[i + 1]].some((other) => other && block.el.contains(other.el));
+      const map = around && mapText(block);
+      return (map ? map.range(0, map.text.length) : block.el).getBoundingClientRect().bottom > 0;
+    });
     blocks = blocks.slice(Math.max(first, 0));
   }
   if (!blocks.length) { setStatus(t('No text found to read'), 4000); return; }
@@ -616,8 +638,11 @@ async function toggleSpeech() {
     // Read from the page as it is now: it may have changed since Listen was pressed.
     let el, map;
     for (; i < blocks.length; i++) {
-      el = blocks[i];
-      map = el.isConnected && mapText(el, range);
+      let block = blocks[i];
+      el = block.el;
+      if (!el.isConnected || !isVisible(el)) continue;
+      if (block.nodes.some((n) => n && !n.isConnected)) block = textBlocks(el).find((other) => other.el === el); // new text in the same place
+      map = block && mapText(block, range);
       if (map && map.text.trim()) break;
     }
     if (i === blocks.length) { stopSpeech(); return; }
@@ -658,6 +683,9 @@ window.addEventListener('pagehide', () => { if (speech !== 'idle') stopSpeech();
 // Explaining a selected word
 // ---------------------------------------------------------------
 let explainTimer;
+// Text in a field, or in AdaptAI's own box, is something being typed, not something selected to read.
+const isTyping = () => { const el = document.activeElement; return Boolean(el) && (el.matches('input, textarea') || el.isContentEditable || el === ui?.host); };
+const pageSelection = () => (isTyping() ? '' : window.getSelection().toString().trim());
 function selectedWord() {
   if (!profile.tools.explain || !ui) return null;
   const selection = window.getSelection();
@@ -680,14 +708,15 @@ function sentenceAround(block, range) {
 }
 document.addEventListener('selectionchange', () => {
   offerExplain();
-  if (ui && !ui.panel.hidden && window.getSelection().toString().trim()) quote(window.getSelection().toString().trim());
+  if (ui && !ui.panel.hidden && pageSelection()) quote(pageSelection());
 });
 document.addEventListener('scroll', () => { if (ui && !ui.explain.hidden) { ui.explain.hidden = true; offerExplain(); } }, { passive: true, capture: true });
 function offerExplain() {
   clearTimeout(explainTimer);
   explainTimer = setTimeout(() => {
     if (!ui) return;
-    const found = selectedWord();
+    let found = selectedWord();
+    if (found && (found.rect.bottom < 0 || found.rect.top > innerHeight)) found = null; // scrolled out of view
     ui.explain.hidden = !found || (!ui.explainCard.hidden && ui.explainWord.textContent === found.word);
     if (!ui.explain.hidden) placeNear(ui.explain, found.rect);
   }, 300);
@@ -779,7 +808,7 @@ textarea::placeholder { color: var(--ink-2); opacity: 1; }
 #explain-btn { background: var(--accent); color: var(--on-accent); font-weight: 700; box-shadow: 0 2px 8px rgba(10,14,24,.3); }
 .pop.card { overflow-y: auto; }
 .card { width: 320px; max-width: calc(100vw / var(--size, 1) - 16px); padding: 8px 8px 16px 16px; border-radius: 12px; text-align: left; }
-.consent { max-height: calc(100vh / var(--size, 1) - 96px); overflow-y: auto; display: grid; gap: 8px; width: 360px; padding: 16px; }
+.consent { max-height: calc(100vh / var(--size, 1) - 140px); overflow-y: auto; display: grid; gap: 8px; width: 360px; padding: 16px; }
 .consent:focus { outline: none; }
 .consent a { color: var(--accent); }
 .consent div { justify-content: flex-start; margin-top: 4px; }
@@ -992,7 +1021,7 @@ function quote(text) {
 function toggleAssistant() {
   if (!ui) return;
   // Read the selection first: focusing the input clears it.
-  const selection = window.getSelection().toString().trim();
+  const selection = ui.shadow.activeElement ? window.getSelection().toString().trim() : pageSelection(); // pressing the button moves the focus here
   const opening = ui.panel.hidden;
   ui.panel.hidden = !opening;
   ui.assistant.setAttribute('aria-expanded', String(opening));
@@ -1004,10 +1033,11 @@ function toggleAssistant() {
 // The page as text: each block on its own line, the cells of a table row next to each other.
 function pageAsText() {
   let text = '', row = null;
-  for (const el of getReadable()) {
+  for (const block of getReadable()) {
+    const { el } = block;
     const line = el.matches('td, th') ? el.parentElement : null;
     if (text) text += line && line === row ? ' | ' : '\n';
-    text += mapText(el).text.trim().replace(/\s+/g, ' ');
+    text += mapText(block).text.trim().replace(/\s+/g, ' ');
     row = line;
   }
   return text;

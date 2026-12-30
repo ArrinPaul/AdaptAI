@@ -1,9 +1,10 @@
 // npm run setup: makes .env if there is none, says what is filled in, and tries every AI feature with the real keys.
-// Never prints a key. It sends one made-up sentence to each AI service, and one email from the Gmail account to itself.
+// Never prints a key. It sends one made-up sentence to each AI service, and asks the database for nothing but a number.
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { createApp, missingForPublic, sendGmail } = require('../server/index.js');
+const { createApp, missingForPublic, openDatabase } = require('../server/index.js');
+const google = require('../test/fixtures/google.js');
 const { TERMS_VERSION } = require('../extension/lib/core.js');
 
 const root = path.join(__dirname, '..');
@@ -22,15 +23,15 @@ async function tryService(name) {
   const errors = [];
   const { warn } = console;
   console.warn = (line) => errors.push(line);
-  const env = { ...process.env, GEMINI_API_KEY: '', GROQ_API_KEY: '', [name]: process.env[name], RESEND_API_KEY: '', GMAIL_USER: '', DATA_KEY: '', TOKEN_SECRET: randomBytes(32).toString('hex') };
-  const server = createApp({ env, usersFile: ':memory:' });
+  const env = { ...process.env, GEMINI_API_KEY: '', GROQ_API_KEY: '', [name]: process.env[name], TURSO_DATABASE_URL: '', GOOGLE_CLIENT_ID: google.CLIENT_ID, TOKEN_SECRET: randomBytes(32).toString('hex') };
+  const server = createApp({ env, dataFile: ':memory:', fetchImpl: google.withGoogle(fetch) });
   try {
     await new Promise((done) => server.listen(0, '127.0.0.1', done));
     const call = async (url, body, token) => {
       const reply = await fetch(`http://127.0.0.1:${server.address().port}${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
       return { ok: reply.ok, ...await reply.json() };
     };
-    const { token } = await call('/auth/signup', { email: 'setup@example.com', password: randomBytes(12).toString('hex'), adult: true, terms: TERMS_VERSION });
+    const { token } = await call('/auth/google', { idToken: google.signIn('setup'), nonce: google.NONCE, adult: true, terms: TERMS_VERSION });
     const results = {
       'Plain language': await call('/ai/rewrite', { paragraphs: [SAMPLE, SAMPLE], language: 'hi' }, token),
       Ask: await call('/ai/ask', { question: 'How much was agreed?', pageText: SAMPLE }, token),
@@ -46,25 +47,24 @@ async function tryService(name) {
 (async () => {
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') console.log('Warning: NODE_TLS_REJECT_UNAUTHORIZED=0 is set in this window. It makes connections unsafe. Remove it.');
   let working = 0;
-  let mailFailed = false;
+  let otherFailed = false;
   console.log(`Settings from ${file}`);
   for (const name of ['GEMINI_API_KEY', 'GROQ_API_KEY']) {
     console.log(`${name}: ${process.env[name] ? 'filled in, trying it' : 'empty'}`);
     if (process.env[name] && await tryService(name)) working++;
   }
-  const { GMAIL_USER, GMAIL_APP_PASSWORD, RESEND_API_KEY, MAIL_FROM } = process.env;
-  if (RESEND_API_KEY && MAIL_FROM) console.log('Email: Resend is filled in. Sign up once to test it');
-  else if (GMAIL_USER && GMAIL_APP_PASSWORD) {
-    console.log('Email: Gmail is filled in, trying it');
-    try {
-      await sendGmail({ user: GMAIL_USER, password: GMAIL_APP_PASSWORD, to: GMAIL_USER, subject: 'AdaptAI test', body: 'AdaptAI can send email from this account.' });
-      console.log('  works   Look for "AdaptAI test" in that inbox');
-    } catch (e) { mailFailed = true; console.log(`  FAILED  ${e.message}`); }
-  } else console.log('Email: empty (fine on your own computer: codes are printed in the server window)');
+  const { TURSO_DATABASE_URL, TURSO_AUTH_TOKEN, GOOGLE_CLIENT_ID } = process.env;
+  if (TURSO_DATABASE_URL && TURSO_AUTH_TOKEN) {
+    console.log('Turso: filled in, trying it');
+    try { await openDatabase({ env: process.env, fetchImpl: fetch }).run('SELECT 1 AS one'); console.log('  works'); } catch { otherFailed = true; console.log('  FAILED  See the line above. Check the address and the token'); }
+  } else console.log('Turso: empty (fine on your own computer: accounts are kept in server/adaptai.db)');
+  const idLooksRight = /^[\w-]+\.apps\.googleusercontent\.com$/.test(GOOGLE_CLIENT_ID || '');
+  if (GOOGLE_CLIENT_ID && !idLooksRight) otherFailed = true;
+  console.log(`GOOGLE_CLIENT_ID: ${!GOOGLE_CLIENT_ID ? 'empty, so nobody can sign in' : idLooksRight ? 'looks right. Sign in once to test it' : 'FAILED  It should end in .apps.googleusercontent.com'}`);
   if (hosting) {
     const missing = missingForPublic(process.env);
-    console.log(missing.length ? `\nStill needed before the server can go online:\n- ${missing.join('\n- ')}` : '\nEverything the public server needs is filled in. Keep a copy of this file somewhere safe: without DATA_KEY all accounts are lost.');
-    process.exitCode = missing.length || !working || mailFailed ? 1 : 0;
+    console.log(missing.length ? `\nStill needed before the server can go online:\n- ${missing.join('\n- ')}` : '\nEverything the public server needs is filled in.');
+    process.exitCode = missing.length || !working || otherFailed ? 1 : 0;
     return;
   }
   console.log(working ? '\nThe AI features work. Start the server with: npm start' : '\nNo AI key works yet. Get one at https://aistudio.google.com/apikey and put it in .env after GEMINI_API_KEY=');

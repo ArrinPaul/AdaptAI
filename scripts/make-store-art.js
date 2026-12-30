@@ -41,7 +41,7 @@ const icon = (px) => `<style>${css}body{background:transparent}</style><svg widt
   const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
   const set = (v) => sw.evaluate((x) => chrome.storage.local.set(x), v);
   const profile = (visual, rest = {}) => ({ visual, cognitive: {}, motor: {}, ...rest });
-  await set({ authToken: 'x', authEmail: 'you@example.com', authVerified: true, backendUrl: `http://127.0.0.1:${api.address().port}`, language: 'en' });
+  await set({ authToken: 'x', backendUrl: `http://127.0.0.1:${api.address().port}`, language: 'en' });
   const shoot = async (name, userProfile, act, url = `http://127.0.0.1:${site.address().port}/`) => {
     await set({ userProfile, autoAdapt: true });
     const p = await ctx.newPage();

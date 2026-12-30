@@ -1,6 +1,6 @@
 # Terms of use
 
-Last updated 22 December 2026.
+Last updated 31 December 2026.
 
 These terms apply to AdaptAI, its accounts and its AI features. The extension's code is free to use under the [MIT licence](https://github.com/ArrinPaul/AdaptAI/blob/main/LICENSE).
 
@@ -13,7 +13,7 @@ These terms apply to AdaptAI, its accounts and its AI features. The extension's 
 
 ## Who can have an account
 
-**You must be 18 or older.** Keep your password to yourself, and use a real email address so you can reset it.
+**You must be 18 or older.** You sign in with your Google account, so keep that account safe.
 
 ## What AI features are, and are not
 

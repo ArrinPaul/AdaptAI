@@ -18,6 +18,6 @@ Thumbs.db
 .vscode/
 .idea/
 extension/env.js
-server/users.db*
+server/*.db*
 extension/env.js
 server/.local-secret

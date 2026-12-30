@@ -18,7 +18,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
-      # The extension folder holds no keys, so it is safe to zip as is.
+      # The store gives the extension its own ID and refuses a package that brings one.
+      - run: node -e "const f='extension/manifest.json',m=JSON.parse(fs.readFileSync(f));delete m.key;fs.writeFileSync(f,JSON.stringify(m,null,2))"
+      # The extension folder holds no secrets, so it is safe to zip.
       - run: cd extension && zip -r ../adaptai-extension.zip . -x "*.DS_Store"
       - uses: actions/upload-artifact@v4
         with:

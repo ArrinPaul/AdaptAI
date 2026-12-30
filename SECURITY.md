@@ -9,9 +9,9 @@ Please do not describe a security problem in a public issue. Open an issue that 
 | Risk | Protection |
 | :--- | :--- |
 | Stolen AI keys | Kept on the server only, never in the extension |
-| Stolen database | No email addresses, only keyed one-way codes. Passwords salted and hashed with scrypt. No page text |
-| Password guessing | 20 account actions per internet address in 15 minutes, and 50 wrong passwords an hour per account from all addresses together. Email codes stop after five wrong tries, and work only for the device that asked for them |
-| Stolen sign-in | Expires after 7 days. A new password signs out every device |
+| Stolen database | No names, email addresses, passwords or page text. Only a keyed one-way code for each person, dates and counts |
+| Faked sign-in | There are no passwords. The server checks Google's signature, and that the sign-in is fresh and made for AdaptAI. 20 account actions per internet address in 15 minutes |
+| Stolen sign-in | Expires after 7 days. Deleting the account ends it at once |
 | Websites calling the API | Refused by the server and by the browser: only extensions are allowed |
 | Websites pressing AdaptAI's own buttons | The toolbar is closed to the page around it |
 | Harmful text in a page or an AI reply | Page text is marked as untrusted. Replies are shown as text, never as code |
@@ -21,10 +21,10 @@ Please do not describe a security problem in a public issue. Open an issue that 
 
 ## Running the server safely
 
-- Use https. Keep `TOKEN_SECRET`, `DATA_KEY` and the AI keys in the host's secret store.
+- Use https. Keep `TOKEN_SECRET`, `DATA_KEY`, `TURSO_AUTH_TOKEN` and the AI keys in the host's secret store.
 - Use a **paid** Gemini project. On the free tier Google may use the text to improve its products and have people read it.
 - Turn on zero data retention in Groq's data controls.
-- Encrypt the disk and back up `/data` somewhere only you can reach.
+- Protect your Google, Turso, Render and GitHub accounts with two-step verification.
 
 ## If data leaks
 

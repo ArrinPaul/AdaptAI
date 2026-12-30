@@ -105,7 +105,7 @@ $('server-form').addEventListener('submit', async (e) => {
   // A token from one server must never be sent to another.
   const { backendUrl = '' } = await chrome.storage.local.get('backendUrl');
   const next = url ? url.href.replace(/\/+$/, '') : '';
-  if (next !== backendUrl) await chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']);
+  if (next !== backendUrl) await chrome.storage.local.remove('authToken');
   if (next) await chrome.storage.local.set({ backendUrl: next }); else await chrome.storage.local.remove('backendUrl');
   say(next === backendUrl ? 'Saved' : next ? 'Saved. Sign in again from the AdaptAI menu' : 'Saved. Using this computer');
 });

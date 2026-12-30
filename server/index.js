@@ -6,20 +6,13 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const tls = require('node:tls');
-const { promisify } = require('node:util');
 const { DatabaseSync } = require('node:sqlite');
 const { fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt, buildExplainPrompt } = require('../extension/lib/core.js');
 
-const scrypt = promisify(crypto.scrypt);
 const MAX_BODY = 128 * 1024; // 20,000 characters of page text in Hindi or Tamil take 60 KB
 const TOKEN_TTL_MS = 7 * 24 * 3600 * 1000;
-const CODE_TTL_MS = 15 * 60 * 1000;
-const CODE_TRIES = 5;
 const DAY_MS = 24 * 3600 * 1000;
-const TERMS_VERSION = '2026-12-22'; // change it with terms.html
-// No brackets, quotes or commas: mail systems read `name<address>` as another way to write the same address.
-const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]{1,64}@[^\s@<>()[\]\\,;:"]{1,250}$/;
+const TERMS_VERSION = '2026-12-31'; // change it with terms.html
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const text = (v) => (typeof v === 'string' ? v : '');
 
@@ -32,58 +25,88 @@ function network(address = '') {
   return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':');
 }
 
-// Sends one plain-text email from a Gmail account, over an encrypted connection from the first byte.
-// The address and text must be plain ASCII without line breaks in the headers; EMAIL_RE and the check below see to that.
-async function sendGmail({ user, password, to, subject, body }, connect = () => tls.connect({ host: 'smtp.gmail.com', port: 465, servername: 'smtp.gmail.com' })) {
-  if (/[^\x21-\x7e]/.test(to)) throw new Error('Gmail needs an address in plain English letters');
-  const socket = connect();
-  socket.on('error', () => {}); // reported by the read below
-  const timer = setTimeout(() => socket.destroy(new Error('Gmail did not answer in time')), 15000);
-  const chunks = socket.setEncoding('utf8')[Symbol.asyncIterator]();
-  let buffer = '';
-  // A reply ends with a line that has a space after its number: "250-more", then "250 done".
-  async function say(line, expected) {
-    if (line) socket.write(`${line}\r\n`);
-    let end;
-    while (!(end = /^\d{3} .*\r?\n/m.exec(buffer))) {
-      const { value, done } = await chunks.next();
-      if (done) throw new Error('Gmail closed the connection');
-      buffer += value;
-    }
-    buffer = buffer.slice(end.index + end[0].length);
-    if (!end[0].startsWith(expected)) throw new Error(`Gmail answered: ${end[0].trim()}`);
+// Runs one SQL statement and gives its rows: in Turso when it is set up, otherwise in a file on this computer.
+function openDatabase({ env, fetchImpl, dataFile }) {
+  if (!env.TURSO_DATABASE_URL) {
+    const db = new DatabaseSync(dataFile);
+    db.exec('PRAGMA busy_timeout = 3000; PRAGMA secure_delete = ON'); // deleted accounts are overwritten, not only unlinked
+    return { run: async (sql, ...args) => db.prepare(sql).all(...args), close: () => db.close() };
   }
-  try {
-    await say('', '220');
-    await say('EHLO adaptai', '250');
-    // Google shows an app password in groups of four letters. The spaces are not part of it.
-    await say(`AUTH PLAIN ${Buffer.from(`\0${user}\0${password.replace(/\s/g, '')}`).toString('base64')}`, '235');
-    await say(`MAIL FROM:<${user}>`, '250');
-    await say(`RCPT TO:<${to}>`, '250');
-    await say('DATA', '354');
-    await say([`From: AdaptAI <${user}>`, `To: <${to}>`, `Subject: ${subject}`, `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
-      'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', ...body.split('\n'), '.'].join('\r\n'), '250');
-    socket.write('QUIT\r\n');
-  } finally { clearTimeout(timer); socket.end(); socket.unref(); }
+  const url = `${env.TURSO_DATABASE_URL.trim().replace(/^libsql:/, 'https:').replace(/\/+$/, '')}/v2/pipeline`;
+  const typed = (value) => (typeof value === 'number' ? { type: 'integer', value: String(value) } : { type: 'text', value });
+  async function run(sql, ...args) {
+    try {
+      const reply = await fetchImpl(url, {
+        method: 'POST', signal: AbortSignal.timeout(8000),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.TURSO_AUTH_TOKEN}` },
+        body: JSON.stringify({ requests: [{ type: 'execute', stmt: { sql, args: args.map(typed) } }, { type: 'close' }] }),
+      });
+      if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+      const [first] = (await reply.json()).results;
+      if (first.type !== 'ok') throw new Error(first.error?.message);
+      const { cols, rows } = first.response.result;
+      return rows.map((row) => Object.fromEntries(row.map((cell, i) => [cols[i].name, cell.type === 'integer' ? Number(cell.value) : cell.value ?? null])));
+    } catch (e) {
+      console.error('[database] failed:', e.message);
+      throw fail(503, 'The account service is not responding. Try again');
+    }
+  }
+  return { run, close() {} };
 }
 
-// Sliding window: returns true once `key` has made more than `max` calls in `windowMs`. `count` false only looks.
+// Checks a Google sign-in and gives Google's lasting number for that person. Only that number is asked for, no name or email.
+function createGoogleCheck(clientId, fetchImpl) {
+  let keys = [];
+  let fetched = 0;
+  const refused = () => fail(401, 'Google sign-in did not work. Try again');
+  async function findKey(kid) {
+    const known = keys.find((k) => k.kid === kid);
+    // Google changes its keys every few days. At most one look a minute, so made-up key names cannot cause a flood.
+    if (known && Date.now() - fetched < DAY_MS / 4) return known;
+    if (Date.now() - fetched > 60 * 1000) {
+      try {
+        const reply = await fetchImpl('https://www.googleapis.com/oauth2/v3/certs', { signal: AbortSignal.timeout(8000) });
+        if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+        ({ keys } = await reply.json());
+        fetched = Date.now();
+      } catch (e) {
+        if (known) return known;
+        console.error('[google] keys not loaded:', e.message);
+        throw fail(502, 'Google did not respond. Try again');
+      }
+    }
+    return keys.find((k) => k.kid === kid);
+  }
+  return async (idToken, nonce) => {
+    const parts = text(idToken).split('.');
+    let head, claims;
+    try { [head, claims] = parts.slice(0, 2).map((part) => JSON.parse(Buffer.from(part, 'base64url').toString())); } catch { throw refused(); }
+    if (parts.length !== 3 || head?.alg !== 'RS256' || !claims) throw refused();
+    const jwk = await findKey(head.kid);
+    if (!jwk || !crypto.verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), crypto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(parts[2], 'base64url'))) throw refused();
+    const good = ['https://accounts.google.com', 'accounts.google.com'].includes(claims.iss) && claims.aud === clientId
+      && claims.exp * 1000 > Date.now() && text(nonce).length >= 16 && claims.nonce === nonce && text(claims.sub);
+    if (!good) throw refused();
+    return claims.sub;
+  };
+}
+
+// Sliding window: returns true once `key` has made more than `max` calls in `windowMs`.
 function createLimiter(max, windowMs) {
   const hits = new Map();
   // Forget keys (some are internet addresses) once their window has passed.
   setInterval(() => { for (const [k, t] of hits) if (Date.now() - t.at(-1) > windowMs) hits.delete(k); }, windowMs).unref();
-  const limited = (key, count = true) => {
+  const limited = (key) => {
     const now = Date.now();
     const recent = (hits.get(key) || []).filter((t) => now - t < windowMs);
     if (recent.length >= max) return true;
-    if (count) hits.set(key, [...recent, now]);
+    hits.set(key, [...recent, now]);
     return false;
   };
-  limited.forget = (key) => hits.delete(key);
   return limited;
 }
 
-function createApp({ env = process.env, fetchImpl = fetch, gmail = sendGmail, usersFile = env.USERS_FILE || path.join(__dirname, 'users.db') } = {}) {
+function createApp({ env = process.env, fetchImpl = fetch, dataFile = env.DATA_FILE || path.join(__dirname, 'adaptai.db') } = {}) {
   const secret = env.TOKEN_SECRET;
   if (!secret || secret.length < 16 || secret.startsWith('change-me')) throw new Error('Set TOKEN_SECRET to 16+ random characters');
   const geminiModel = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -91,91 +114,57 @@ function createApp({ env = process.env, fetchImpl = fetch, gmail = sendGmail, us
 
   const perUserDaily = Number(env.DAILY_PER_USER) || 100;
   const totalDaily = Number(env.DAILY_TOTAL) || 2000; // the spending cap: AI requests a day for everyone together
-  const resendOn = Boolean(env.RESEND_API_KEY && env.MAIL_FROM); // used first when both are filled in
-  const gmailOn = !resendOn && Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD);
-  const mailOn = resendOn || gmailOn;
 
-  // Email addresses are never stored. An account is found by a keyed hash of its address, which people type
-  // each time. Changing DATA_KEY makes existing accounts unreachable, so keep it when TOKEN_SECRET changes.
+  // Google's number for a person is never stored, only a keyed hash of it. Changing DATA_KEY gives everyone a new, empty account.
   const dataKey = env.DATA_KEY || secret;
-  const userId = (email) => crypto.createHmac('sha256', dataKey).update(`email:${email.normalize('NFC').toLowerCase()}`).digest('base64url');
+  const userId = (sub) => crypto.createHmac('sha256', dataKey).update(`google:${sub}`).digest('base64url');
+  const googlePerson = createGoogleCheck(env.GOOGLE_CLIENT_ID, fetchImpl);
 
-  const db = new DatabaseSync(usersFile);
-  db.exec('PRAGMA busy_timeout = 3000'); // wait for a backup or another tool instead of failing at once
-  db.exec('PRAGMA secure_delete = ON'); // deleted accounts are overwritten, not only unlinked
-  db.exec('CREATE TABLE IF NOT EXISTS users (email TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL, created TEXT NOT NULL) STRICT');
-  if (db.prepare('PRAGMA user_version').get().user_version < 1) {
-    // Accounts made before email checks existed count as verified.
-    db.exec(`BEGIN;
-      ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 1;
-      ALTER TABLE users ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
-      CREATE TABLE codes (email TEXT PRIMARY KEY, code TEXT NOT NULL, expires INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0) STRICT;
-      CREATE TABLE usage (day TEXT NOT NULL, email TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (day, email)) STRICT;
-      PRAGMA user_version = 1;
-      COMMIT`);
+  const database = openDatabase({ env, fetchImpl, dataFile });
+  // Made on first use and tried again after a failure, so a database that is down for a moment does not stop the server.
+  let tables;
+  async function sql(statement, ...args) {
+    tables ??= (async () => {
+      await database.run('CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, created TEXT NOT NULL, terms TEXT NOT NULL, version INTEGER NOT NULL) STRICT');
+      await database.run('CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, id TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (day, id)) STRICT');
+    })().catch((e) => { tables = undefined; throw e; });
+    await tables;
+    return database.run(statement, ...args);
   }
-  if (db.prepare('PRAGMA user_version').get().user_version < 2) {
-    db.exec('BEGIN; ALTER TABLE users RENAME COLUMN email TO id; ALTER TABLE codes RENAME COLUMN email TO id; ALTER TABLE usage RENAME COLUMN email TO id; ALTER TABLE users ADD COLUMN terms TEXT; DELETE FROM codes');
-    for (const table of ['users', 'usage']) {
-      const change = db.prepare(`UPDATE ${table} SET id = ? WHERE id = ?`);
-      for (const { id } of db.prepare(`SELECT DISTINCT id FROM ${table}`).all()) change.run(userId(id), id);
-    }
-    db.exec('PRAGMA user_version = 2; COMMIT; VACUUM');
-  }
-  const findUser = db.prepare('SELECT salt, hash, verified, version, created, terms FROM users WHERE id = ?');
-  // Signing up again replaces an account only while its email was never confirmed.
-  const addUser = db.prepare(`INSERT INTO users (id, salt, hash, created, verified, terms, version) VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (id) DO UPDATE SET terms = excluded.terms, created = excluded.created, salt = excluded.salt, hash = excluded.hash, verified = excluded.verified, version = excluded.version WHERE verified = 0`);
-  // Random, so a token from a deleted account never fits a new account with the same address.
-  const newVersion = () => crypto.randomInt(1, 2 ** 47);
-  const setVerified = db.prepare('UPDATE users SET verified = 1 WHERE id = ?');
-  const setPassword = db.prepare('UPDATE users SET salt = ?, hash = ?, verified = 1, version = ? WHERE id = ?');
-  const saveCode = db.prepare('INSERT OR REPLACE INTO codes (id, code, expires) VALUES (?, ?, ?)');
-  const tryCode = db.prepare('UPDATE codes SET tries = tries + 1 WHERE id = ? AND expires > ? AND tries < ? RETURNING code');
-  const dropCode = db.prepare('DELETE FROM codes WHERE id = ?');
-  const addUsage = db.prepare('INSERT INTO usage (day, id, count) VALUES (?, ?, 1) ON CONFLICT (day, id) DO UPDATE SET count = count + 1');
-  const dropUsage = db.prepare('UPDATE usage SET count = count - 1 WHERE day = ? AND id = ?');
-  const usageToday = db.prepare('SELECT COALESCE(SUM(count), 0) AS total, COALESCE(SUM(CASE WHEN id = ? THEN count END), 0) AS mine FROM usage WHERE day = ?');
-
-  const listUsage = db.prepare('SELECT day, count FROM usage WHERE id = ? ORDER BY day');
 
   // Keep nothing longer than PRIVACY.md says.
-  function cleanUp() {
-    const before = (days) => new Date(Date.now() - days * DAY_MS).toISOString();
-    db.prepare('DELETE FROM codes WHERE expires < ?').run(Date.now());
-    db.prepare('DELETE FROM usage WHERE day < ?').run(before(366).slice(0, 10));
-    db.prepare('DELETE FROM users WHERE verified = 0 AND created < ?').run(before(7));
-    // Today's count outlives a deleted account, so deleting and signing up again does not reset the daily limits.
-    db.prepare('DELETE FROM usage WHERE day < ? AND id NOT IN (SELECT id FROM users)').run(before(0).slice(0, 10));
+  async function cleanUp() {
+    const day = (ago) => new Date(Date.now() - ago * DAY_MS).toISOString().slice(0, 10);
+    try {
+      await sql('DELETE FROM usage WHERE day < ?', day(366));
+      // Today's count outlives a deleted account, so deleting and signing up again does not reset the daily limits.
+      await sql('DELETE FROM usage WHERE day < ? AND id NOT IN (SELECT id FROM users)', day(0));
+    } catch (e) { console.error('[clean-up] failed, will try again:', e.message); }
   }
-  cleanUp();
-  const cleaner = setInterval(() => { try { cleanUp(); } catch (e) { console.error('[clean-up] failed, will try again:', e.message); } }, 3600 * 1000);
+  const cleaned = cleanUp();
+  const cleaner = setInterval(cleanUp, 3600 * 1000);
   cleaner.unref();
 
   const aiLimited = createLimiter(30, 60 * 1000); // per account
   const authLimited = createLimiter(20, 15 * 60 * 1000); // per IP, all account actions together
-  const guessLimited = createLimiter(50, 3600 * 1000); // wrong passwords per account, from all addresses together
-  // Per inbox and sender, so a stranger's requests do not use up the owner's, and in total, so nobody can flood an inbox.
-  const mailLimited = createLimiter(3, 15 * 60 * 1000);
-  const inboxLimited = createLimiter(12, 60 * 60 * 1000);
-  const gmailLimited = createLimiter(400, DAY_MS); // Gmail allows about 500 a day, and may block an account that goes over
 
   const sign = (data) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
-  // The version changes with the password, which signs out every other device.
+  // The version is new for each new account, so a token from a deleted account never fits a later one.
   function makeToken(id, version) {
     const body = Buffer.from(JSON.stringify({ id, version, exp: Date.now() + TOKEN_TTL_MS })).toString('base64url');
     return `${body}.${sign(body)}`;
   }
-  function verifyToken(token) {
-    const [body, sig] = String(token || '').split('.');
-    if (!body || !sig) return null;
-    const good = Buffer.from(sign(body));
-    const given = Buffer.from(sig);
-    if (good.length !== given.length || !crypto.timingSafeEqual(good, given)) return null;
-    const p = JSON.parse(Buffer.from(body, 'base64url').toString()); // safe: we signed it
-    return p.exp > Date.now() && findUser.get(p.id || '')?.version === p.version ? p.id : null;
+  // Only says that we signed it. Whether the account still exists is asked together with what the request needs.
+  function bearer(req) {
+    const [body, sig] = (req.headers.authorization || '').replace(/^Bearer /, '').split('.');
+    const good = Buffer.from(sign(body || ''));
+    const given = Buffer.from(sig || '');
+    if (good.length !== given.length || !crypto.timingSafeEqual(good, given)) throw signedOut();
+    const token = JSON.parse(Buffer.from(body, 'base64url').toString()); // safe: we signed it
+    if (!(token.exp > Date.now())) throw signedOut();
+    return token;
   }
-  const hash = async (pw, salt) => (await scrypt(pw, salt, 64)).toString('hex');
+  const signedOut = () => fail(401, 'Sign in to use AI features');
 
   async function post(url, headers, body) {
     const r = await fetchImpl(url, {
@@ -235,109 +224,37 @@ function createApp({ env = process.env, fetchImpl = fetch, gmail = sendGmail, us
     return data;
   }
 
-  // Six-digit codes are typed into the extension, so no web pages or links are needed.
-  async function sendCode(codeId, email, subject, from) {
-    const inbox = userId(email.replace(/\+[^@]*@/, '@'));
-    if (mailLimited(`${inbox} ${from}`) || inboxLimited(inbox)) throw fail(429, 'Too many codes sent. Try again in 15 minutes');
-    if (gmailOn && gmailLimited('all')) throw fail(503, 'No more codes can be sent today. Try again tomorrow');
-    const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
-    saveCode.run(codeId, sign(`${codeId}:${code}`), Date.now() + CODE_TTL_MS);
-    if (!mailOn) { console.log(`[mail] not set up. Code for ${email}: ${code}`); return; }
-    const body = `Your AdaptAI code is ${code}\n\nIt works for 15 minutes. If you did not ask for it, ignore this email.`;
-    try {
-      if (gmailOn) await gmail({ user: env.GMAIL_USER, password: env.GMAIL_APP_PASSWORD, to: email, subject, body });
-      else await post('https://api.resend.com/emails', { Authorization: `Bearer ${env.RESEND_API_KEY}` }, {
-        from: env.MAIL_FROM, to: [email], subject, text: body,
-      });
-    } catch (e) {
-      console.error('[mail] failed:', e.message);
-      throw fail(502, 'The email could not be sent. Try again later');
-    }
-  }
-  function useCode(codeId, code) {
-    const row = tryCode.get(codeId, Date.now(), CODE_TRIES);
-    const given = Buffer.from(sign(`${codeId}:${text(code).trim()}`));
-    if (!row || !crypto.timingSafeEqual(given, Buffer.from(row.code))) throw fail(400, 'That code is wrong or too old');
-    dropCode.run(codeId);
-  }
-  const session = (id, { version, verified }) => ({ token: makeToken(id, version), verified: Boolean(verified) });
-  const checkPassword = (password) => {
-    if (typeof password !== 'string' || password.length < 8 || password.length > 200) throw fail(400, 'Use a password of 8 or more characters');
-  };
-  // The same letter can be typed as different codes on different keyboards. NFC makes them equal.
-  async function newPassword(password) {
-    const salt = crypto.randomBytes(16).toString('hex');
-    return [salt, await hash(password.normalize('NFC'), salt)];
-  }
-  // Returns the account as it was when its password was checked, so a reset at the same moment still wins.
-  // A stranger can fill the limit, so a device that is signed in has one of its own, and a reset clears it.
-  async function signedIn(id, password, message, tokenId) {
-    const counter = tokenId === id ? `${id}:signed-in` : id;
-    if (guessLimited(counter, false)) throw fail(429, 'Too many wrong passwords for this account. Try again in an hour, or reset the password');
-    const user = findUser.get(id);
-    // Always hash, so timing does not reveal whether the account exists.
-    const given = Buffer.from(await hash(text(password).slice(0, 200).normalize('NFC'), user ? user.salt : '0'.repeat(32)));
-    if (user && crypto.timingSafeEqual(given, Buffer.from(user.hash))) return user;
-    guessLimited(counter);
-    throw fail(401, message);
-  }
-
   const accountActions = {
-    async signup(id, { password, adult, terms }, email, _tokenId, from) {
-      checkPassword(password);
+    // The extension needs the number of this server's Google sign-in before it can open Google's window.
+    async client() {
+      if (!env.GOOGLE_CLIENT_ID) throw fail(503, 'Google sign-in is not set up on this server');
+      return { clientId: env.GOOGLE_CLIENT_ID };
+    },
+    async google(req, { idToken, nonce, adult, terms }) {
+      if (!env.GOOGLE_CLIENT_ID) throw fail(503, 'Google sign-in is not set up on this server');
       // The AI providers do not allow use by under-18s, and Indian law needs a parent's consent for them.
       if (adult !== true || terms !== TERMS_VERSION) throw fail(400, 'Confirm that you are 18 or older and accept the terms');
-      const user = { version: newVersion(), verified: mailOn ? 0 : 1 };
-      const { changes } = addUser.run(id, ...await newPassword(password), new Date().toISOString(), user.verified, terms, user.version);
-      if (!changes) throw fail(409, 'That email already has an account. Sign in instead');
-      // The account exists either way, so a mail problem is reported next to it, not instead of it.
-      const mailError = mailOn ? await sendCode(id, email, 'Confirm your email for AdaptAI', from).then(() => undefined, (e) => e.message) : undefined;
-      return { ...session(id, user), mailError };
-    },
-    async login(id, { password }) {
-      checkPassword(password);
-      return session(id, await signedIn(id, password, 'Email or password is incorrect'));
-    },
-    // Only the device that chose the password can confirm it. Otherwise someone could sign up again with
-    // another person's address, and that person's code would confirm the stranger's password.
-    async verify(id, { code }, _email, tokenId) {
-      if (tokenId !== id) throw fail(401, 'Sign in again, then type the code');
-      useCode(id, code);
-      setVerified.run(id);
-      return { ok: true };
-    },
-    async forgot(id, _body, email, tokenId, from) {
-      // The ticket ties a code to whoever asked for it, so a stranger can neither replace it nor use up its tries.
-      const ticket = crypto.randomBytes(16).toString('base64url');
-      if (tokenId === id) await sendCode(id, email, 'Your AdaptAI code', from);
-      // The same answer, just as fast, for every other address, so this does not reveal who has an account.
-      else setImmediate(async () => { try { if (findUser.get(id)) await sendCode(`${id}.${ticket}`, email, 'Reset your AdaptAI password', from); } catch (e) { console.warn('[mail] no code sent:', e.message); } });
-      return { ok: true, mailOff: !mailOn, ticket };
-    },
-    async reset(id, { code, password, ticket }) {
-      checkPassword(password);
-      const made = await newPassword(password);
-      useCode(`${id}.${text(ticket)}`, code);
-      const user = { version: newVersion(), verified: 1 };
-      if (!setPassword.run(...made, user.version, id).changes) throw fail(400, 'That code is wrong or too old');
-      guessLimited.forget(id);
-      return session(id, user);
+      const id = userId(await googlePerson(idToken, nonce));
+      const [{ version }] = await sql('INSERT INTO users (id, created, terms, version) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET terms = excluded.terms RETURNING version',
+        id, new Date().toISOString(), terms, crypto.randomInt(1, 2 ** 47));
+      return { token: makeToken(id, version) };
     },
     // Everything held about a person, for their right to see it.
-    async export(id, { password }, _email, tokenId) {
-      const { created, verified, terms } = await signedIn(id, password, 'The password is incorrect', tokenId);
-      return { data: { created, emailConfirmed: Boolean(verified), termsAccepted: terms, aiRequestsPerDay: listUsage.all(id), note: 'Your email address is stored only as a one-way code, and your password only as a salted hash. Page text, questions and answers are not stored.' } };
+    async export(req) {
+      const { id, version } = bearer(req);
+      const [user] = await sql('SELECT created, terms FROM users WHERE id = ? AND version = ?', id, version);
+      if (!user) throw signedOut();
+      const aiRequestsPerDay = await sql('SELECT day, count FROM usage WHERE id = ? ORDER BY day', id);
+      return { data: { created: user.created, termsAccepted: user.terms, aiRequestsPerDay, note: 'Your Google account is stored only as a one-way code. Your name and email address are never received. Page text, questions and answers are not stored.' } };
     },
-    async delete(id, { password }, _email, tokenId) {
-      await signedIn(id, password, 'The password is incorrect', tokenId);
-      db.prepare('DELETE FROM users WHERE id = ?').run(id);
-      db.prepare('DELETE FROM codes WHERE substr(id, 1, ?) = ?').run(id.length, id); // with the tickets after it
-      db.prepare('DELETE FROM usage WHERE id = ? AND day < ?').run(id, today()); // cleanUp removes today's count tomorrow
+    async delete(req) {
+      const { id, version } = bearer(req);
+      if (!(await sql('DELETE FROM users WHERE id = ? AND version = ? RETURNING id', id, version)).length) throw signedOut();
+      await sql('DELETE FROM usage WHERE id = ? AND day < ?', id, today()); // cleanUp removes today's count tomorrow
       return { ok: true };
     },
   };
   const today = () => new Date().toISOString().slice(0, 10);
-  const bearer = (req) => verifyToken((req.headers.authorization || '').replace(/^Bearer /, ''));
   async function account(req, action) {
     // Behind a proxy every request seems to come from the proxy. Hosts name the real address in a header of their own,
     // which visitors cannot set (CLIENT_IP_HEADER). TRUST_PROXY=1 uses the last address in X-Forwarded-For instead.
@@ -346,17 +263,13 @@ function createApp({ env = process.env, fetchImpl = fetch, gmail = sendGmail, us
     const from = network(forwarded || req.socket.remoteAddress);
     if (authLimited(from)) throw fail(429, 'Too many attempts. Try again in 15 minutes');
     const body = await readJson(req);
-    if (typeof body.email !== 'string' || !EMAIL_RE.test(body.email)) throw fail(400, 'Enter a valid email address');
-    return accountActions[action](userId(body.email), body, body.email, bearer(req), from);
+    return accountActions[action](req, body);
   }
 
   async function ai(req, task) {
-    const id = bearer(req);
-    if (!id) throw fail(401, 'Sign in to use AI features');
+    const { id, version } = bearer(req);
     if (aiLimited(id)) throw fail(429, 'Too many requests. Wait a minute and try again');
     const body = await readJson(req);
-    if (!bearer(req)) throw fail(401, 'Sign in to use AI features'); // deleted or signed out while the request arrived
-    if (!findUser.get(id).verified) throw fail(403, 'Confirm your email first, from the AdaptAI menu');
 
     let run;
     if (task === 'rewrite') {
@@ -376,12 +289,18 @@ function createApp({ env = process.env, fetchImpl = fetch, gmail = sendGmail, us
     }
 
     const day = today();
-    const { total, mine } = usageToday.get(id, day);
-    if (mine >= perUserDaily) throw fail(429, 'You have used all your AI requests for today');
-    if (total >= totalDaily) throw fail(503, 'AdaptAI has reached its limit for today. Try again tomorrow');
-    addUsage.run(day, id); // counted before the call, so parallel requests cannot slip past the cap
+    // One statement, so parallel requests cannot slip past a limit. Counted before the call to the AI.
+    const counted = await sql(`INSERT INTO usage (day, id, count) SELECT ?, id, 1 FROM users WHERE id = ? AND version = ?
+      AND (SELECT COALESCE(SUM(count), 0) FROM usage WHERE day = ? AND id = ?) < ? AND (SELECT COALESCE(SUM(count), 0) FROM usage WHERE day = ?) < ?
+      ON CONFLICT (day, id) DO UPDATE SET count = count + 1 RETURNING count`, day, id, version, day, id, perUserDaily, day, totalDaily);
+    if (!counted.length) {
+      const [why] = await sql('SELECT (SELECT version FROM users WHERE id = ?) AS version, (SELECT COALESCE(SUM(count), 0) FROM usage WHERE day = ? AND id = ?) AS mine', id, day, id);
+      if (why.version !== version) throw signedOut(); // deleted since
+      if (why.mine >= perUserDaily) throw fail(429, 'You have used all your AI requests for today');
+      throw fail(503, 'AdaptAI has reached its limit for today. Try again tomorrow');
+    }
     try { return await run(); } catch (e) {
-      if (e.free) dropUsage.run(day, id);
+      if (e.free) await sql('UPDATE usage SET count = count - 1 WHERE day = ? AND id = ?', day, id).catch(() => {});
       throw e;
     }
   }
@@ -421,7 +340,7 @@ function createApp({ env = process.env, fetchImpl = fetch, gmail = sendGmail, us
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(JSON.stringify(body));
   });
-  server.on('close', () => { clearInterval(cleaner); db.close(); });
+  server.on('close', () => { clearInterval(cleaner); cleaned.finally(database.close); });
   return server;
 }
 
@@ -433,12 +352,13 @@ function missingForPublic(env) {
     !long(env.DATA_KEY) && 'DATA_KEY: 32 or more random characters. Never change it later',
     env.DATA_KEY && env.DATA_KEY === env.TOKEN_SECRET && 'DATA_KEY must differ from TOKEN_SECRET',
     !(env.GEMINI_API_KEY || env.GROQ_API_KEY) && 'GEMINI_API_KEY or GROQ_API_KEY',
-    !(env.GMAIL_USER && env.GMAIL_APP_PASSWORD) && !(env.RESEND_API_KEY && env.MAIL_FROM) && 'GMAIL_USER and GMAIL_APP_PASSWORD, or RESEND_API_KEY and MAIL_FROM: without email, anyone can sign up with any address',
+    !(env.TURSO_DATABASE_URL && env.TURSO_AUTH_TOKEN) && 'TURSO_DATABASE_URL and TURSO_AUTH_TOKEN: without them accounts are lost at each restart',
+    !env.GOOGLE_CLIENT_ID && 'GOOGLE_CLIENT_ID: without it nobody can sign in',
     env.NODE_TLS_REJECT_UNAUTHORIZED === '0' && 'remove NODE_TLS_REJECT_UNAUTHORIZED: with it, keys and text can be read on the way',
   ].filter(Boolean);
 }
 
-module.exports = { createApp, missingForPublic, sendGmail };
+module.exports = { createApp, missingForPublic, openDatabase };
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8787;

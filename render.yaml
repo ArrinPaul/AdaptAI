@@ -1,0 +1,21 @@
+# Hosting on render.com. See "Hosting the backend" in README.md.
+services:
+  - type: web
+    name: adaptai-reader
+    runtime: docker
+    plan: free # sleeps after 15 minutes without use. One copy only: short-term limits are in memory
+    region: singapore
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      # Render's front door sets this one itself, so it is the real address of the visitor.
+      - { key: CLIENT_IP_HEADER, value: cf-connecting-ip }
+      - { key: DAILY_PER_USER, value: "100" }
+      - { key: DAILY_TOTAL, value: "2000" }
+      - { key: TOKEN_SECRET, generateValue: true }
+      - { key: DATA_KEY, generateValue: true }
+      # Render asks for these when it is set up.
+      - { key: GEMINI_API_KEY, sync: false }
+      - { key: TURSO_DATABASE_URL, sync: false }
+      - { key: TURSO_AUTH_TOKEN, sync: false }
+      - { key: GOOGLE_CLIENT_ID, sync: false }

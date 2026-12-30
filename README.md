@@ -79,26 +79,24 @@ npm run setup            # makes .env. Put your AI key in it, then run this agai
 npm start                # http://localhost:8787
 ```
 
-Then create an account from the AdaptAI toolbar menu. To use a backend on another machine, put its https address under **Server address** on the settings page.
+Then sign in with Google from the AdaptAI toolbar menu. That needs a `GOOGLE_CLIENT_ID` in `.env`, see step 2 below. To use a backend on another machine, put its https address under **Server address** on the settings page.
 
 ### Hosting the backend
 
-`fly.toml` is ready for [Fly.io](https://fly.io), which costs a few dollars a month for this size. Install its [command line tool](https://fly.io/docs/flyctl/install/), then in PowerShell:
+The server runs on [Render](https://render.com) and keeps its data in [Turso](https://turso.tech). Both have a free plan.
 
-```powershell
-npm run setup -- --hosting                         # writes .env.production. Fill in the keys, run it again to test them
-fly auth login
-fly apps create adaptai-reader                     # if the name is taken, choose another and put it in fly.toml
-Get-Content .env.production | fly secrets import -a adaptai-reader
-fly deploy --ha=false                              # one machine, never more
-```
+1. **Turso:** create a database and a token for it. Its address is `TURSO_DATABASE_URL` and the token is `TURSO_AUTH_TOKEN`.
+2. **Google:** in the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of the type **Web application**. Add `https://hokfclbpdfjjbiaebpadmgencffolclg.chromiumapp.org/` as an authorised redirect URI, and later the same address with the ID that the Chrome Web Store gives. The client ID is `GOOGLE_CLIENT_ID`. Publish the consent screen, or only test users can sign in.
+3. **Test them:** run `npm run setup -- --hosting`. It writes `.env.production`. Fill in the keys and run it again.
+4. **Render:** choose **New**, **Blueprint** and this repository. `render.yaml` does the rest, and Render asks for the four values.
+5. Set `DEFAULT_BACKEND` in `extension/background.js` to the address that Render shows.
 
-Then set `DEFAULT_BACKEND` in `extension/background.js` to `https://adaptai-reader.fly.dev`. On another host, use the `Dockerfile` with a volume at `/data`, https, the same settings, and `CLIENT_IP_HEADER` set to the header in which that host puts the visitor's address. Get that one right: without it all visitors share one sign-in limit.
+On another host, use the `Dockerfile` with https, the same settings, and `CLIENT_IP_HEADER` set to the header in which that host puts the visitor's address. Get that one right: without it all visitors share one sign-in limit.
 
+- **Free plan:** Render's free server sleeps after 15 minutes without use, and the next AI request waits about a minute.
 - **Cost:** `DAILY_PER_USER` and `DAILY_TOTAL` cap AI requests per day. Also set a spending limit with your AI provider.
-- **Keys:** set `DATA_KEY` once and never change it. Use a paid Gemini project: on the free tier Google may use people's text to improve its products.
-- **Email:** people confirm their address and reset passwords with a code. Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` (free, up to 400 codes a day, use an account made only for this), or `RESEND_API_KEY` and `MAIL_FROM` (needs a domain that you own). A public server does not start without one of them. Gmail keeps every email it sends, so empty its Sent and Bin folders often. If you use Resend, change the Gmail lines in `PRIVACY.md`.
-- **One process:** accounts are in one SQLite file and short-term limits in memory. Move both before running more than one copy.
+- **Keys:** changing `DATA_KEY` gives everyone a new, empty account. Use a paid Gemini project: on the free tier Google may use people's text to improve its products.
+- **One process:** short-term limits are in memory. Move them before running more than one copy.
 
 ## How it works
 
@@ -130,8 +128,8 @@ More detail is in [METHODOLOGY.md](./METHODOLOGY.md).
 | Layer | Technology |
 | :--- | :--- |
 | Extension | Manifest V3, plain JavaScript, HTML and CSS, no build step |
-| Backend | Node with no dependencies: built-in HTTP server, SQLite and scrypt |
-| AI | Gemini (`GEMINI_MODEL`, default `gemini-2.5-flash`), Groq (`GROQ_MODEL`, default `llama-3.3-70b-versatile`) |
+| Backend | Node with no dependencies: built-in HTTP server. Data in Turso, or in a SQLite file on your own computer. Sign in with Google |
+| AI | Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`), Groq (`GROQ_MODEL`, default `openai/gpt-oss-120b`) |
 | PDFs | [pdf.js](https://mozilla.github.io/pdf.js/) 6.5.438, bundled under the Apache 2.0 licence |
 | Fonts | [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/) and [OpenDyslexic](https://opendyslexic.org/), bundled under the SIL Open Font License |
 | Tests | Node test runner, jsdom, Playwright |
@@ -158,7 +156,7 @@ e2e/               The real extension in a real browser
 
 ## Privacy and security
 
-See [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md) and [SECURITY.md](SECURITY.md). In short: page text leaves your browser only when you press a button for an AI feature, and only after you agree. The server stores no page text and no readable email addresses. AI features are for people aged 18 or over.
+See [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md) and [SECURITY.md](SECURITY.md). In short: page text leaves your browser only when you press a button for an AI feature, and only after you agree. The server stores no page text, and never receives names or email addresses. AI features are for people aged 18 or over.
 
 The web pages are made from those documents: run `node scripts/make-legal-pages.js` after changing one.
 

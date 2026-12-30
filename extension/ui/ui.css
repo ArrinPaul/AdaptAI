@@ -80,13 +80,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
 /* Account form and shortcut list, built by shared.js */
 .line, .shortcut { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#auth-form, #code-form, #delete-form { display: grid; gap: 12px; margin-top: 12px; }
-#auth-form .link, #code-form .link { justify-self: start; }
+#auth-form, #auth-signed-in, #delete-ask { display: grid; gap: 12px; margin-top: 12px; }
+#auth-form .link, #auth-signed-in .link { justify-self: start; }
 .danger { border-color: var(--bad); color: var(--bad); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .pair .btn, .small { padding: 0 12px; }
 .small { min-height: 36px; font-size: 15px; }
-#auth-who { margin-bottom: 12px; overflow-wrap: anywhere; }
 #auth-msg:not(:empty) { margin-top: 8px; }
 .shortcut { padding: 6px 0; }
 .shortcut span { color: var(--ink-2); }

@@ -82,6 +82,4 @@ loadLanguage().then(() => {
   render();
   showShortcuts($('shortcuts'));
   showAccount($('account'));
-  // Opens by itself when a code from an email is waiting to be typed
-  chrome.storage.local.get('authVerified').then((s) => { if (s.authVerified === false) $('account-box').open = true; });
 });

@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
 const { createApp } = require('../server/index.js');
+const google = require('../test/fixtures/google.js');
 
 const EXT = path.join(__dirname, '..', 'extension');
 const SHOTS = process.env.SHOTS; // optional folder for screenshots
@@ -52,6 +53,17 @@ const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: pa
 const adapted = (page, on = true) => page.waitForFunction(
   (v) => document.documentElement.hasAttribute('data-adaptai') === v, on, { timeout: 5000 });
 
+// Google's window, played by our test site. `closed` is a reader who closes it.
+const playGoogle = (closed = false) => sw.evaluate(({ site, closed }) => {
+  chrome.identity.launchWebAuthFlow = async ({ url }) => {
+    if (closed) throw new Error('The user did not approve access.');
+    const asked = new URL(url).searchParams;
+    self.askedGoogle = Object.fromEntries(asked);
+    return `${asked.get('redirect_uri')}#id_token=${await (await fetch(`${site}google?nonce=${asked.get('nonce')}`)).text()}`;
+  };
+}, { site: base, closed });
+const signIn = async () => { await playGoogle(); await sw.evaluate(() => account({ step: 'google', adult: true, terms: self.AdaptCore.TERMS_VERSION })); };
+
 // Same message the keyboard shortcut sends.
 const adapt = (page) => page.bringToFront().then(() => sw.evaluate(async () => {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -68,6 +80,7 @@ async function open(url = base) {
 test.before(async () => {
   site = http.createServer((q, r) => {
     if (q.url === '/doc.pdf') { r.setHeader('Content-Type', 'application/pdf'); r.end(pdf); return; }
+    if (q.url.startsWith('/google?')) { r.end(google.signIn('reader', { nonce: new URL(q.url, base).searchParams.get('nonce') })); return; }
     r.setHeader('Content-Type', 'text/html; charset=utf-8'); r.end(q.url === '/long' ? LONG_PAGE : PAGE);
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
@@ -82,7 +95,7 @@ test.before(async () => {
       : JSON.stringify({ paragraphs: ['The committee approved the budget.', 'The finance office published the annual report in spring.'] });
     return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) };
   };
-  api = createApp({ env: { TOKEN_SECRET: 'e2e-secret-1234567890', GEMINI_API_KEY: 'x' }, usersFile: path.join(dir, 'users.db'), fetchImpl });
+  api = createApp({ env: { TOKEN_SECRET: 'e2e-secret-1234567890', GEMINI_API_KEY: 'x', GOOGLE_CLIENT_ID: google.CLIENT_ID }, dataFile: path.join(dir, 'a.db'), fetchImpl: google.withGoogle(fetchImpl) });
   await new Promise((r) => api.listen(0, '127.0.0.1', r));
 
   ctx = await chromium.launchPersistentContext(path.join(dir, 'profile'), {
@@ -171,7 +184,7 @@ test('setup: answers survive a reload, are saved, and running it again keeps the
   await next();
   await page.locator('#step-5').waitFor();
   await page.getByText('Create your account').click();
-  await page.locator('#account #auth-signup').waitFor(); // offered because plain language was chosen
+  await page.locator('#account #auth-google').waitFor(); // offered because plain language was chosen
   await page.getByText('Alt+A').waitFor();
   await shot(page, 'setup-5');
   const s = await getStore(['userProfile', 'autoAdapt', 'termsAccepted']);
@@ -242,28 +255,62 @@ test('automatic: styles every site at once, never sends text, respects Restore a
   await page.close();
 });
 
-test('popup: create an account through the real backend, sign out, sign in', async () => {
+test('popup: sign in with Google through the real backend, and sign out', async () => {
   const page = await open(`chrome-extension://${id}/popup/popup.html`);
   await page.setViewportSize({ width: 360, height: 600 });
-  await shot(page, 'popup-out');
   await page.evaluate(() => { document.getElementById('account-box').open = true; });
-  await page.fill('#auth-email', 'reader@example.com');
-  await page.fill('#auth-password', 'password1');
+  await shot(page, 'popup-out');
+  await page.click('#auth-google');
+  await page.getByText('Confirm that you are 18 or older and accept the terms').waitFor();
   await page.check('#auth-agree');
-  await page.click('#auth-signup');
+  await playGoogle(true);
+  await page.click('#auth-google');
+  await page.getByText('Google sign-in did not finish. Try again').waitFor();
+  await playGoogle();
+  await page.click('#auth-google');
   await page.waitForSelector('#auth-signed-in:not([hidden])');
   await shot(page, 'popup-in');
   assert.ok((await getStore('authToken')).authToken);
+  const asked = await sw.evaluate(() => self.askedGoogle);
+  assert.equal(asked.scope, 'openid', 'no name, no email');
+  assert.equal(asked.redirect_uri, `https://${id}.chromiumapp.org/`);
   await page.click('#auth-logout');
   await page.waitForSelector('#auth-form:not([hidden])');
-  await page.fill('#auth-email', 'reader@example.com');
-  await page.fill('#auth-password', 'wrong-password');
-  await page.click('#auth-login');
-  await page.waitForFunction(() => /invalid|incorrect/i.test(document.getElementById('auth-msg').textContent));
-  await page.fill('#auth-password', 'password1');
-  await page.click('#auth-login');
-  await page.waitForSelector('#auth-signed-in:not([hidden])');
+  assert.equal((await getStore('authToken')).authToken, undefined);
   await page.close();
+  await signIn();
+});
+
+test('a sign-in that failed while the menu was closed is explained when it opens, once', async () => {
+  const before = await getStore('authToken');
+  await sw.evaluate(() => chrome.storage.local.remove('authToken'));
+  await playGoogle(true);
+  await sw.evaluate(() => account({ step: 'google' }).catch(() => {}));
+  const page = await open(`chrome-extension://${id}/popup/popup.html`);
+  await page.getByText('Google sign-in did not finish. Try again').waitFor();
+  await page.reload();
+  await page.locator('#auth-msg').waitFor({ state: 'attached' });
+  await page.waitForTimeout(300);
+  assert.equal(await page.textContent('#auth-msg'), '');
+  await page.close();
+  await setStore(before);
+});
+
+test('a free server that is asleep is woken first, and a missing one is reported at once', async () => {
+  const seen = [];
+  const sleepy = http.createServer((q, r) => { seen.push(q.url); r.statusCode = seen.length === 1 ? 503 : 200; r.end('{"clientId":"c"}'); });
+  await new Promise((r) => sleepy.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${sleepy.address().port}`;
+  const { backendUrl } = await getStore('backendUrl');
+  const ask = () => sw.evaluate(() => { lastAnswer = 0; return callBackend('/auth/client', {}).then((r) => r.clientId, (e) => e.message); });
+  await setStore({ backendUrl: url });
+  assert.equal(await ask(), 'c');
+  assert.deepEqual(seen, ['/health', '/health', '/auth/client']);
+  sleepy.closeAllConnections(); await new Promise((r) => sleepy.close(r));
+  const start = Date.now();
+  assert.equal(await ask(), 'Cannot reach the AdaptAI server');
+  assert.ok(Date.now() - start < 8000);
+  await setStore({ backendUrl });
 });
 
 test('nothing goes to the AI before the reader agrees, and taking it back stops it', async () => {
@@ -376,7 +423,7 @@ test('popup explains when the browser blocks changes to a page', async () => {
 });
 
 test('signed out: settings still apply, text is untouched, and the reader is told why', async () => {
-  await sw.evaluate(() => chrome.storage.local.remove(['authToken', 'authEmail']));
+  await sw.evaluate(() => chrome.storage.local.remove('authToken'));
   await setStore({ userProfile: profile({ cognitive: { simplifyText: true } }) });
   const page = await open();
   await adapt(page); await adapted(page);
@@ -437,35 +484,24 @@ test('focus mode hides clutter, dims all but one paragraph, and puts everything 
   await page.close();
 });
 
-test('account: reset a forgotten password, then delete the account', async (t) => {
-  const codes = [];
-  t.mock.method(console, 'log', (line) => { const m = /Code for reset@example.com: (\d{6})/.exec(line); if (m) codes.push(m[1]); });
-  const before = await getStore(['authToken', 'authEmail', 'authVerified']);
-  await sw.evaluate(() => chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']));
+test('account: download the data, then delete the account', async () => {
+  await signIn();
   const page = await open(`chrome-extension://${id}/popup/popup.html`);
   await page.evaluate(() => { document.getElementById('account-box').open = true; });
-  await page.fill('#auth-email', 'reset@example.com');
-  await page.fill('#auth-password', 'password1');
-  await page.check('#auth-agree');
-  await page.click('#auth-signup');
-  await page.click('#auth-logout');
-  await page.fill('#auth-email', 'reset@example.com');
-  await page.click('#auth-forgot');
-  await page.locator('#new-password').fill('password2');
-  await shot(page, 'reset');
-  await page.fill('#auth-code', codes[0]);
-  await page.click('#code-form .btn');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click('#auth-export')]);
+  assert.ok(JSON.parse(fs.readFileSync(await file.path(), 'utf8')).created);
   await page.click('#auth-delete');
-  await page.fill('#delete-password', 'password2');
-  await page.click('#delete-form .danger');
+  await shot(page, 'delete');
+  await page.click('#delete-cancel');
+  await page.click('#auth-delete');
+  await page.click('#delete-go');
   await page.getByText('Your account is deleted').waitFor();
   assert.equal((await getStore('authToken')).authToken, undefined);
   await page.close();
-  await setStore(before);
 });
 
 test('colour menu, and explaining a word in the chosen language', async () => {
-  await sw.evaluate(() => account({ step: 'login', email: 'reader@example.com', password: 'password1' }));
+  await signIn();
   await sw.evaluate(() => chrome.storage.local.remove('showTip'));
   await setStore({ userProfile: profile({ cognitive: { language: 'hi' } }) });
   const page = await open();

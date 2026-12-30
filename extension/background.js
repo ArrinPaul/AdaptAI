@@ -47,38 +47,72 @@ chrome.storage.onChanged.addListener(async (changes) => {
 });
 
 // ---- Backend ----
+// A free host puts the server to sleep when nobody uses it, and waking takes about a minute. Chrome ends a request
+// that waits longer than 30 seconds, so AdaptAI first asks, in short tries, whether the server is awake.
+let lastAnswer = 0;
+async function wake(server) {
+  if (Date.now() - lastAnswer < 10 * 60 * 1000) return;
+  for (const end = Date.now() + 90 * 1000; ;) {
+    try {
+      if ((await fetch(`${server}/health`, { signal: AbortSignal.timeout(20000) })).ok) return;
+    } catch (e) {
+      if (e.name !== 'TimeoutError') throw e; // nothing there at all
+    }
+    if (Date.now() > end) throw new Error('No answer');
+    await new Promise((r) => { setTimeout(r, 2000); });
+  }
+}
 async function callBackend(path, body, token) {
   const { backendUrl } = await chrome.storage.local.get('backendUrl');
+  const server = backendUrl || DEFAULT_BACKEND;
   let res;
   try {
-    res = await fetch((backendUrl || DEFAULT_BACKEND) + path, {
+    await wake(server);
+    res = await fetch(server + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(35000), // the server may try two providers for 15 s each
     });
+    lastAnswer = Date.now();
   } catch {
     throw new Error('Cannot reach the AdaptAI server');
   }
   const data = await res.json().catch(() => ({}));
   // A late answer about an old sign-in must not end a newer one.
-  if (res.status === 401 && token && !/export|delete/.test(path) && // there it means a wrong password
-     (await chrome.storage.local.get('authToken')).authToken === token) await signOut();
+  if (res.status === 401 && token && (await chrome.storage.local.get('authToken')).authToken === token) await signOut();
   if (!res.ok) throw new Error(data.error || 'The server returned an error');
   return data;
 }
 
-// step: signup, login, verify, forgot, reset, export or delete.
-async function account({ step, email, ...details }) {
-  // Confirming an address, or asking for another code, is tied to the sign-in on this computer.
-  const { authToken } = ['verify', 'forgot', 'export', 'delete'].includes(step) ? await chrome.storage.local.get('authToken') : {};
-  const reply = await callBackend(`/auth/${step}`, { ...details, email, action: undefined }, authToken);
-  if (reply.token) await chrome.storage.local.set({ authToken: reply.token, authEmail: email.toLowerCase(), authVerified: reply.verified });
-  if (step === 'verify') await chrome.storage.local.set({ authVerified: true });
-  if (step === 'delete') await signOut();
-  return { data: reply.data, mailOff: reply.mailOff, mailError: reply.mailError, ticket: reply.ticket };
+// Opens Google's own window. AdaptAI asks only for a number that stands for the person, not for a name or email.
+async function signIn({ adult, terms }) {
+  const { clientId } = await callBackend('/auth/client', {});
+  const nonce = crypto.randomUUID(); // ties Google's answer to this one sign-in
+  const query = new URLSearchParams({ client_id: clientId, response_type: 'id_token', scope: 'openid', redirect_uri: chrome.identity.getRedirectURL(), nonce, prompt: 'select_account' });
+  let idToken;
+  try {
+    const back = await chrome.identity.launchWebAuthFlow({ url: `https://accounts.google.com/o/oauth2/v2/auth?${query}`, interactive: true });
+    idToken = new URLSearchParams(new URL(back).hash.slice(1)).get('id_token');
+  } catch { /* closed or refused */ }
+  if (!idToken) throw new Error('Google sign-in did not finish. Try again');
+  const { token } = await callBackend('/auth/google', { idToken, nonce, adult, terms });
+  await chrome.storage.local.set({ authToken: token });
 }
-const signOut = () => chrome.storage.local.remove(['authToken', 'authEmail', 'authVerified']);
+// step: google, export or delete.
+async function account({ step, ...details }) {
+  if (step === 'google') {
+    // The menu closes when Google's window opens, so a problem is kept until the menu is opened again.
+    await chrome.storage.session.remove('authError');
+    try { await signIn(details); } catch (e) { await chrome.storage.session.set({ authError: e.message }); throw e; }
+    return {};
+  }
+  const { authToken } = await chrome.storage.local.get('authToken');
+  const { data } = await callBackend(`/auth/${step}`, {}, authToken);
+  if (step === 'delete') await signOut();
+  return { data };
+}
+const signOut = () => chrome.storage.local.remove('authToken');
 
 async function callAi(path, body) {
   const { authToken } = await chrome.storage.local.get('authToken');

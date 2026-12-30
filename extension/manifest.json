@@ -1,14 +1,16 @@
 {
   "manifest_version": 3,
   "name": "AdaptAI",
-  "version": "1.8.0",
+  "version": "1.9.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt7EvK9i5qeL5vwILBPlgtOTUgZCAbI8K/hJTVut9wjgqRRntT8hHmSDrk9LGmXGJ9n7Zv5sWWNNQIcl+Lg89h6MPKoH5HtT+F78nfcjZXoq/NpBP1C9C7tHPg+QWW+xuDOcfReVbNUXFX+iCpD5VKi+2rrpkp+eHXB4Qf7CwKKiRC8iIbircbPHHd1sFbEKdVTo4CZUElNrFOwtiEj/BhKHbPjluARAc7kHfcP0cWbKso1HkGx0rRT3AYlLNust45fcZ4n5Avt/evkJkJ66FT4mo3RC0MOF4M2V3qq9cx9r3SY9De/9j+obIKySp7Vta6FynlUhSX9Eot2q2iVXEGQIDAQAB",
   "minimum_chrome_version": "120",
   "default_locale": "en",
   "description": "__MSG_description__",
   "permissions": [
     "storage",
     "activeTab",
-    "scripting"
+    "scripting",
+    "identity"
   ],
   "host_permissions": [
     "<all_urls>"

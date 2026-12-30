@@ -187,7 +187,7 @@ const withAi = async (more = {}) => {
       await new Promise((r) => setTimeout(r, wait));
       return Response.json(given.paragraphs ? { paragraphs: given.paragraphs.map((_, i) => `Easy text ${i}.`) } : { text: `About ${given.word || given.question}` });
     };
-    return chrome.storage.local.set({ authToken: 'x', authVerified: true });
+    return chrome.storage.local.set({ authToken: 'x' });
   });
 };
 const agree = () => sw.evaluate(() => chrome.storage.local.set({ aiConsent: { version: self.AdaptCore.AI_CONSENT_VERSION } }));

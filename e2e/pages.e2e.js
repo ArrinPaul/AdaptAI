@@ -182,6 +182,7 @@ const withAi = async (more = {}) => {
   await sw.evaluate(() => {
     self.asked = []; self.wait = 0;
     self.fetch = async (url, { body }) => {
+      if (url.endsWith('/health')) return Response.json({ ok: true });
       const given = JSON.parse(body); self.asked.push(given);
       const wait = self.wait; self.wait = 0;
       await new Promise((r) => setTimeout(r, wait));

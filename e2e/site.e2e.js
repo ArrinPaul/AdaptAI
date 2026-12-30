@@ -74,3 +74,23 @@ test('the pop-up fits a phone', async () => {
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'policy-phone.png') });
   await page.close();
 });
+
+test('coloured bands reach both edges of a wide screen, and Listen marks its sentence in every colour choice', async () => {
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1000 } });
+  await page.goto(base);
+  const short = await page.evaluate(() => [...document.querySelectorAll('.in')]
+    .filter((el) => el.getBoundingClientRect().left !== 0 || el.getBoundingClientRect().right !== document.documentElement.clientWidth)
+    .map((el) => el.className));
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'wide.png'), fullPage: true });
+  const same = await page.evaluate(() => ['page', 'cream', 'dark'].filter((theme) => {
+    document.documentElement.dataset.theme = theme;
+    const [all, on] = ['.speech', '.speech .on'].map((s) => getComputedStyle(document.querySelector(s)));
+    return all.color === on.color && all.textDecorationLine === on.textDecorationLine;
+  }));
+  if (process.env.SHOTS) for (const theme of ['cream', 'dark']) {
+    await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+    await page.locator('.aloud').screenshot({ path: path.join(process.env.SHOTS, `listen-${theme}.png`) });
+  }
+  assert.deepEqual({ short, same }, { short: [], same: [] });
+  await page.close();
+});

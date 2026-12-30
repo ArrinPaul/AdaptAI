@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createApp } = require('../server/index.js');
+const net = require('node:net');
+const { createApp, sendGmail } = require('../server/index.js');
 
 const gemini = (text) => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) });
 const groq = (text) => ({ ok: true, json: async () => ({ choices: [{ message: { content: text } }] }) });
@@ -8,9 +9,9 @@ const OK = { adult: true, terms: require('../extension/lib/core.js').TERMS_VERSI
 const REWRITE = { paragraphs: ['One.', 'Two.'] };
 const GOOD = '{"paragraphs":["1","2"]}';
 
-async function start(t, fetchImpl = async () => gemini(GOOD), env = {}, usersFile = ':memory:') {
+async function start(t, fetchImpl = async () => gemini(GOOD), env = {}, usersFile = ':memory:', gmail = undefined) {
   t.mock.method(console, 'log', () => {});
-  const server = createApp({ env: { TOKEN_SECRET: 'test-secret-1234567890', GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q', ...env }, usersFile, fetchImpl });
+  const server = createApp({ env: { TOKEN_SECRET: 'test-secret-1234567890', GEMINI_API_KEY: 'g', GROQ_API_KEY: 'q', ...env }, usersFile, fetchImpl, gmail });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => { server.close(); server.closeAllConnections(); });
   t.mock.method(console, 'warn', () => {});
@@ -277,6 +278,7 @@ test('a public server does not start half set up', () => {
   const { missingForPublic } = require('../server/index.js');
   const good = { TOKEN_SECRET: 'a'.repeat(32), DATA_KEY: 'b'.repeat(32), GEMINI_API_KEY: 'g', RESEND_API_KEY: 'r', MAIL_FROM: 'x@example.com' };
   assert.deepEqual(missingForPublic(good), []);
+  assert.deepEqual(missingForPublic({ ...good, RESEND_API_KEY: '', GMAIL_USER: 'x@gmail.com', GMAIL_APP_PASSWORD: 'p' }), []);
   for (const change of [{ TOKEN_SECRET: '' }, { DATA_KEY: 'short' }, { DATA_KEY: good.TOKEN_SECRET }, { GEMINI_API_KEY: '' }, { MAIL_FROM: '' }, { NODE_TLS_REJECT_UNAUTHORIZED: '0' }]) {
     assert.equal(missingForPublic({ ...good, ...change }).length, 1, JSON.stringify(change));
   }
@@ -293,4 +295,57 @@ test('the header of the host decides who is who, and a made-up X-Forwarded-For d
 test('the thoughts of an AI model never reach the reader', async (t) => {
   const { call, signup } = await start(t, async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'hmm', thought: true }, { text: 'The ' }, { text: 'answer.' }] } }] }) }));
   assert.equal((await call('/ai/ask', { question: 'x' }, await signup())).body.text, 'The answer.');
+});
+
+// Speaks like Gmail, without encryption, and keeps what it was told.
+async function fakeGmail(t, { login = '235 2.7.0 Accepted' } = {}) {
+  const seen = [];
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    let inMail = false;
+    socket.on('error', () => {});
+    socket.write('220 smtp.gmail.com ESMTP\r\n');
+    socket.on('data', (data) => {
+      buffer += data;
+      for (let end; (end = buffer.indexOf(inMail ? '\r\n.\r\n' : '\r\n')) >= 0;) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + (inMail ? 5 : 2));
+        seen.push(line);
+        if (inMail) { inMail = false; socket.write('250 OK\r\n'); continue; }
+        if (line === 'QUIT') { socket.end('221 bye\r\n'); return; }
+        inMail = line === 'DATA';
+        // The answer to EHLO has several lines and comes in two pieces, as it can on a real network.
+        if (line.startsWith('EHLO')) { socket.write('250-smtp.gmail.com\r\n250-AUTH PL'); setTimeout(() => socket.write('AIN\r\n250 SMTPUTF8\r\n'), 20); } else socket.write(`${inMail ? '354 Go' : line.startsWith('AUTH') ? login : '250 OK'}\r\n`);
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  return { seen, gmail: (mail) => sendGmail(mail, () => net.connect(server.address().port, '127.0.0.1')) };
+}
+const GMAIL = { GMAIL_USER: 'codes@gmail.com', GMAIL_APP_PASSWORD: 'abcd efgh ijkl mnop' };
+
+test('a code sent through Gmail reaches the right address and works', async (t) => {
+  const { seen, gmail } = await fakeGmail(t);
+  const { call } = await start(t, undefined, GMAIL, ':memory:', gmail);
+  const { body } = await call('/auth/signup', { email: 'a@b.co', password: 'password1', ...OK });
+  assert.equal(body.verified, false);
+  assert.equal(Buffer.from(seen[1].split(' ')[2], 'base64').toString(), '\0codes@gmail.com\0abcdefghijklmnop');
+  assert.deepEqual(seen.slice(2, 5), ['MAIL FROM:<codes@gmail.com>', 'RCPT TO:<a@b.co>', 'DATA']);
+  assert.match(seen[5], /^From: AdaptAI <codes@gmail\.com>\r\nTo: <a@b\.co>\r\nSubject: /);
+  const code = /code is (\d{6})/.exec(seen[5])[1];
+  assert.equal((await call('/auth/verify', { email: 'a@b.co', code }, body.token)).status, 200);
+});
+
+test('Gmail problems give a clear error and never log the password', async (t) => {
+  const { gmail } = await fakeGmail(t, { login: '535 5.7.8 Username and Password not accepted' });
+  const errors = t.mock.method(console, 'error', () => {});
+  const { call } = await start(t, undefined, GMAIL, ':memory:', gmail);
+  await call('/auth/signup', { email: 'a@b.co', password: 'password1', ...OK });
+  const log = errors.mock.calls.map((c) => c.arguments.join(' ')).join();
+  assert.match(log, /535/);
+  assert.doesNotMatch(log, /abcd|AUTH/);
+  const mail = { user: 'u@gmail.com', password: 'p', subject: 's', body: 'b' };
+  await assert.rejects(sendGmail({ ...mail, to: 'é@b.co' }), /plain English/);
+  await assert.rejects(sendGmail({ ...mail, to: 'a@b.co' }, () => net.connect(1, '127.0.0.1')), /ECONNREFUSED/);
 });

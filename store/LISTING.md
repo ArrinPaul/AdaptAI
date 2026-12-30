@@ -43,7 +43,7 @@ AdaptAI has no ads and no tracking. Page text is sent only when you ask for an A
 ## Before you submit
 
 - [ ] The backend is hosted on https, and `DEFAULT_BACKEND` in `extension/background.js` points to it
-- [ ] `RESEND_API_KEY`, `MAIL_FROM`, `DAILY_PER_USER` and `DAILY_TOTAL` are set there, plus a spending limit with the AI provider
+- [ ] `GMAIL_USER` and `GMAIL_APP_PASSWORD` (or `RESEND_API_KEY` and `MAIL_FROM`), `DAILY_PER_USER` and `DAILY_TOTAL` are set there, plus a spending limit with the AI provider
 - [ ] The Gemini project is a **paid** one, and Groq has zero data retention turned on (see SECURITY.md)
 - [ ] A contact email is in PRIVACY.md and TERMS.md
 - [ ] A lawyer has read PRIVACY.md and TERMS.md

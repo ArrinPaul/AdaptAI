@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated 25 December 2026.
+Last updated 31 December 2026.
 
 AdaptAI is a browser extension that makes web pages easier to read. It is run by the maintainer of the [AdaptAI project on GitHub](https://github.com/ArrinPaul/AdaptAI). This page says what it does with your data, in plain words.
 
@@ -8,7 +8,7 @@ AdaptAI is a browser extension that makes web pages easier to read. It is run by
 
 - Changing how pages look happens on your computer. Nothing is sent.
 - Text from a page is sent only when you press a button for an AI feature, and only after you agree.
-- We do not store page text, questions or answers. We do not store your email address in readable form.
+- We do not store page text, questions or answers. Our database does not hold your email address in readable form. The emails that carry your codes do, until we delete them.
 - No ads, no tracking, no selling of data.
 - Do not use AI features on email, banking, health or other private pages.
 
@@ -40,7 +40,7 @@ Each AI request goes to the AdaptAI server and then to one of the AI services be
 | Google Gemini | The text of an AI request | [Google's terms](https://ai.google.dev/gemini-api/terms) |
 | Groq | The same, when Gemini is not available | [Groq's data page](https://console.groq.com/docs/your-data) |
 | Fly.io | Hosts the server, so everything above passes through it | [Fly.io's privacy policy](https://fly.io/legal/privacy-policy/) |
-| Resend | Your email address, to deliver a code | [Resend's privacy policy](https://resend.com/legal/privacy-policy) |
+| Gmail, by Google | Your email address and the code, to deliver it | [Google's privacy policy](https://policies.google.com/privacy) |
 
 **They do not receive your name or account from us with an AI request.** They may process data outside your country, including in the United States. We share data with nobody else, unless the law requires it.
 
@@ -53,6 +53,7 @@ Each AI request goes to the AdaptAI server and then to one of the AI services be
 | Date you signed up, and the terms you accepted | As they are | Until you delete your account |
 | Number of AI requests each day | A count, without what you asked | 12 months. When you delete your account, today's count stays until the day ends, so that the daily limits hold |
 | Email codes | Only as a one-way code, like your email address | 15 minutes, then deleted within a day |
+| The emails that carry codes | In the Sent folder of our Gmail account, with your address readable. Only used to deliver codes | Until we empty that folder. Ask us to delete yours sooner |
 | Accounts whose email was never confirmed | The same as other accounts | 7 days |
 
 Internet addresses are held in memory for up to half an hour to stop password guessing. They are not written down by AdaptAI. The company that hosts the server may keep its own technical logs.
@@ -60,7 +61,7 @@ Internet addresses are held in memory for up to half an hour to stop password gu
 ## Your rights
 
 - **See your data:** AdaptAI menu, Account, **Download my data**.
-- **Delete it:** AdaptAI menu, Account, **Delete account**. It is removed at once, except today's count of AI requests, which goes when the day ends. The server's automatic backups keep a copy for up to 5 days.
+- **Delete it:** AdaptAI menu, Account, **Delete account**. It is removed at once, except today's count of AI requests, which goes when the day ends. The server's automatic backups keep a copy for up to 5 days, and emails with codes stay in our Sent folder until we empty it.
 - **Correct it:** to change your email address, delete the account and make a new one.
 - **Say no:** turn off AI features at any time.
 - **Complain:** contact us first if you can. You can also complain to your data protection authority. In India that is the Data Protection Board.

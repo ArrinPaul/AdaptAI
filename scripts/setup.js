@@ -1,9 +1,9 @@
 // npm run setup: makes .env if there is none, says what is filled in, and tries every AI feature with the real keys.
-// Never prints a key. It sends one made-up sentence to each AI service.
+// Never prints a key. It sends one made-up sentence to each AI service, and one email from the Gmail account to itself.
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { createApp, missingForPublic } = require('../server/index.js');
+const { createApp, missingForPublic, sendGmail } = require('../server/index.js');
 const { TERMS_VERSION } = require('../extension/lib/core.js');
 
 const root = path.join(__dirname, '..');
@@ -22,7 +22,7 @@ async function tryService(name) {
   const errors = [];
   const { warn } = console;
   console.warn = (line) => errors.push(line);
-  const env = { ...process.env, GEMINI_API_KEY: '', GROQ_API_KEY: '', [name]: process.env[name], RESEND_API_KEY: '', DATA_KEY: '', TOKEN_SECRET: randomBytes(32).toString('hex') };
+  const env = { ...process.env, GEMINI_API_KEY: '', GROQ_API_KEY: '', [name]: process.env[name], RESEND_API_KEY: '', GMAIL_USER: '', DATA_KEY: '', TOKEN_SECRET: randomBytes(32).toString('hex') };
   const server = createApp({ env, usersFile: ':memory:' });
   try {
     await new Promise((done) => server.listen(0, '127.0.0.1', done));
@@ -46,16 +46,25 @@ async function tryService(name) {
 (async () => {
   if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') console.log('Warning: NODE_TLS_REJECT_UNAUTHORIZED=0 is set in this window. It makes connections unsafe. Remove it.');
   let working = 0;
+  let mailFailed = false;
   console.log(`Settings from ${file}`);
   for (const name of ['GEMINI_API_KEY', 'GROQ_API_KEY']) {
     console.log(`${name}: ${process.env[name] ? 'filled in, trying it' : 'empty'}`);
     if (process.env[name] && await tryService(name)) working++;
   }
-  for (const name of ['RESEND_API_KEY', 'MAIL_FROM']) console.log(`${name}: ${process.env[name] ? 'filled in' : 'empty (fine on your own computer: codes are printed in the server window)'}`);
+  const { GMAIL_USER, GMAIL_APP_PASSWORD, RESEND_API_KEY, MAIL_FROM } = process.env;
+  if (RESEND_API_KEY && MAIL_FROM) console.log('Email: Resend is filled in. Sign up once to test it');
+  else if (GMAIL_USER && GMAIL_APP_PASSWORD) {
+    console.log('Email: Gmail is filled in, trying it');
+    try {
+      await sendGmail({ user: GMAIL_USER, password: GMAIL_APP_PASSWORD, to: GMAIL_USER, subject: 'AdaptAI test', body: 'AdaptAI can send email from this account.' });
+      console.log('  works   Look for "AdaptAI test" in that inbox');
+    } catch (e) { mailFailed = true; console.log(`  FAILED  ${e.message}`); }
+  } else console.log('Email: empty (fine on your own computer: codes are printed in the server window)');
   if (hosting) {
     const missing = missingForPublic(process.env);
     console.log(missing.length ? `\nStill needed before the server can go online:\n- ${missing.join('\n- ')}` : '\nEverything the public server needs is filled in. Keep a copy of this file somewhere safe: without DATA_KEY all accounts are lost.');
-    process.exitCode = missing.length || !working ? 1 : 0;
+    process.exitCode = missing.length || !working || mailFailed ? 1 : 0;
     return;
   }
   console.log(working ? '\nThe AI features work. Start the server with: npm start' : '\nNo AI key works yet. Get one at https://aistudio.google.com/apikey and put it in .env after GEMINI_API_KEY=');

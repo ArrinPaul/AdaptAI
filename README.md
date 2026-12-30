@@ -97,7 +97,7 @@ Then set `DEFAULT_BACKEND` in `extension/background.js` to `https://adaptai-read
 
 - **Cost:** `DAILY_PER_USER` and `DAILY_TOTAL` cap AI requests per day. Also set a spending limit with your AI provider.
 - **Keys:** set `DATA_KEY` once and never change it. Use a paid Gemini project: on the free tier Google may use people's text to improve its products.
-- **Email:** set `RESEND_API_KEY` and `MAIL_FROM` so people confirm their address and can reset a password. Resend needs a domain that you own. A public server does not start without them.
+- **Email:** people confirm their address and reset passwords with a code. Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` (free, up to 400 codes a day, use an account made only for this), or `RESEND_API_KEY` and `MAIL_FROM` (needs a domain that you own). A public server does not start without one of them. Gmail keeps every email it sends, so empty its Sent and Bin folders often. If you use Resend, change the Gmail lines in `PRIVACY.md`.
 - **One process:** accounts are in one SQLite file and short-term limits in memory. Move both before running more than one copy.
 
 ## How it works

@@ -6,6 +6,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const tls = require('node:tls');
 const { promisify } = require('node:util');
 const { DatabaseSync } = require('node:sqlite');
 const { fitParagraphs, buildRewritePrompt, parseRewrite, buildAskPrompt, buildExplainPrompt } = require('../extension/lib/core.js');
@@ -31,6 +32,41 @@ function network(address = '') {
   return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':');
 }
 
+// Sends one plain-text email from a Gmail account, over an encrypted connection from the first byte.
+// The address and text must be plain ASCII without line breaks in the headers; EMAIL_RE and the check below see to that.
+async function sendGmail({ user, password, to, subject, body }, connect = () => tls.connect({ host: 'smtp.gmail.com', port: 465, servername: 'smtp.gmail.com' })) {
+  if (/[^\x21-\x7e]/.test(to)) throw new Error('Gmail needs an address in plain English letters');
+  const socket = connect();
+  socket.on('error', () => {}); // reported by the read below
+  const timer = setTimeout(() => socket.destroy(new Error('Gmail did not answer in time')), 15000);
+  const chunks = socket.setEncoding('utf8')[Symbol.asyncIterator]();
+  let buffer = '';
+  // A reply ends with a line that has a space after its number: "250-more", then "250 done".
+  async function say(line, expected) {
+    if (line) socket.write(`${line}\r\n`);
+    let end;
+    while (!(end = /^\d{3} .*\r?\n/m.exec(buffer))) {
+      const { value, done } = await chunks.next();
+      if (done) throw new Error('Gmail closed the connection');
+      buffer += value;
+    }
+    buffer = buffer.slice(end.index + end[0].length);
+    if (!end[0].startsWith(expected)) throw new Error(`Gmail answered: ${end[0].trim()}`);
+  }
+  try {
+    await say('', '220');
+    await say('EHLO adaptai', '250');
+    // Google shows an app password in groups of four letters. The spaces are not part of it.
+    await say(`AUTH PLAIN ${Buffer.from(`\0${user}\0${password.replace(/\s/g, '')}`).toString('base64')}`, '235');
+    await say(`MAIL FROM:<${user}>`, '250');
+    await say(`RCPT TO:<${to}>`, '250');
+    await say('DATA', '354');
+    await say([`From: AdaptAI <${user}>`, `To: <${to}>`, `Subject: ${subject}`, `Date: ${new Date().toUTCString().replace('GMT', '+0000')}`,
+      'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', ...body.split('\n'), '.'].join('\r\n'), '250');
+    socket.write('QUIT\r\n');
+  } finally { clearTimeout(timer); socket.end(); socket.unref(); }
+}
+
 // Sliding window: returns true once `key` has made more than `max` calls in `windowMs`. `count` false only looks.
 function createLimiter(max, windowMs) {
   const hits = new Map();
@@ -47,7 +83,7 @@ function createLimiter(max, windowMs) {
   return limited;
 }
 
-function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS_FILE || path.join(__dirname, 'users.db') } = {}) {
+function createApp({ env = process.env, fetchImpl = fetch, gmail = sendGmail, usersFile = env.USERS_FILE || path.join(__dirname, 'users.db') } = {}) {
   const secret = env.TOKEN_SECRET;
   if (!secret || secret.length < 16 || secret.startsWith('change-me')) throw new Error('Set TOKEN_SECRET to 16+ random characters');
   const geminiModel = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -55,7 +91,9 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
 
   const perUserDaily = Number(env.DAILY_PER_USER) || 100;
   const totalDaily = Number(env.DAILY_TOTAL) || 2000; // the spending cap: AI requests a day for everyone together
-  const mailOn = Boolean(env.RESEND_API_KEY && env.MAIL_FROM);
+  const resendOn = Boolean(env.RESEND_API_KEY && env.MAIL_FROM); // used first when both are filled in
+  const gmailOn = !resendOn && Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD);
+  const mailOn = resendOn || gmailOn;
 
   // Email addresses are never stored. An account is found by a keyed hash of its address, which people type
   // each time. Changing DATA_KEY makes existing accounts unreachable, so keep it when TOKEN_SECRET changes.
@@ -120,6 +158,7 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   // Per inbox and sender, so a stranger's requests do not use up the owner's, and in total, so nobody can flood an inbox.
   const mailLimited = createLimiter(3, 15 * 60 * 1000);
   const inboxLimited = createLimiter(12, 60 * 60 * 1000);
+  const gmailLimited = createLimiter(400, DAY_MS); // Gmail allows about 500 a day, and may block an account that goes over
 
   const sign = (data) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
   // The version changes with the password, which signs out every other device.
@@ -200,13 +239,15 @@ function createApp({ env = process.env, fetchImpl = fetch, usersFile = env.USERS
   async function sendCode(codeId, email, subject, from) {
     const inbox = userId(email.replace(/\+[^@]*@/, '@'));
     if (mailLimited(`${inbox} ${from}`) || inboxLimited(inbox)) throw fail(429, 'Too many codes sent. Try again in 15 minutes');
+    if (gmailOn && gmailLimited('all')) throw fail(503, 'No more codes can be sent today. Try again tomorrow');
     const code = String(crypto.randomInt(0, 1e6)).padStart(6, '0');
     saveCode.run(codeId, sign(`${codeId}:${code}`), Date.now() + CODE_TTL_MS);
     if (!mailOn) { console.log(`[mail] not set up. Code for ${email}: ${code}`); return; }
+    const body = `Your AdaptAI code is ${code}\n\nIt works for 15 minutes. If you did not ask for it, ignore this email.`;
     try {
-      await post('https://api.resend.com/emails', { Authorization: `Bearer ${env.RESEND_API_KEY}` }, {
-        from: env.MAIL_FROM, to: [email], subject,
-        text: `Your AdaptAI code is ${code}\n\nIt works for 15 minutes. If you did not ask for it, ignore this email.`,
+      if (gmailOn) await gmail({ user: env.GMAIL_USER, password: env.GMAIL_APP_PASSWORD, to: email, subject, body });
+      else await post('https://api.resend.com/emails', { Authorization: `Bearer ${env.RESEND_API_KEY}` }, {
+        from: env.MAIL_FROM, to: [email], subject, text: body,
       });
     } catch (e) {
       console.error('[mail] failed:', e.message);
@@ -392,12 +433,12 @@ function missingForPublic(env) {
     !long(env.DATA_KEY) && 'DATA_KEY: 32 or more random characters. Never change it later',
     env.DATA_KEY && env.DATA_KEY === env.TOKEN_SECRET && 'DATA_KEY must differ from TOKEN_SECRET',
     !(env.GEMINI_API_KEY || env.GROQ_API_KEY) && 'GEMINI_API_KEY or GROQ_API_KEY',
-    !(env.RESEND_API_KEY && env.MAIL_FROM) && 'RESEND_API_KEY and MAIL_FROM: without email, anyone can sign up with any address',
+    !(env.GMAIL_USER && env.GMAIL_APP_PASSWORD) && !(env.RESEND_API_KEY && env.MAIL_FROM) && 'GMAIL_USER and GMAIL_APP_PASSWORD, or RESEND_API_KEY and MAIL_FROM: without email, anyone can sign up with any address',
     env.NODE_TLS_REJECT_UNAUTHORIZED === '0' && 'remove NODE_TLS_REJECT_UNAUTHORIZED: with it, keys and text can be read on the way',
   ].filter(Boolean);
 }
 
-module.exports = { createApp, missingForPublic };
+module.exports = { createApp, missingForPublic, sendGmail };
 
 if (require.main === module) {
   const port = Number(process.env.PORT) || 8787;

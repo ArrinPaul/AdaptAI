@@ -10,7 +10,7 @@
   <style>
     :root { --night: #172033; --pad: clamp(20px, 3.4vw, 56px); }
     body { background: var(--page); font-size: 18px; }
-    .in { padding-inline: var(--pad); }
+    .in { max-width: none; margin-inline: 0; padding-inline: var(--pad); }
     h2 { font-size: clamp(36px, 4.6vw, 68px); line-height: 1.04; letter-spacing: -.012em; max-width: 14em; }
     .big { font-size: 22px; line-height: 1.5; max-width: 32em; }
 
@@ -115,6 +115,7 @@
     /* When a visitor picks colours, every section follows, as on any other website */
     html:not([data-theme="page"]) :is(.chart, .strip, .aloud, .tongues, .install, .press) { background: var(--t-bg); color: var(--t-text); }
     html:not([data-theme="page"]) :is(.aloud, .aloud h2, .aloud .under, .speech .on, .install a:not(.btn-ink), .strip button) { color: var(--t-text); }
+    html:not([data-theme="page"]) .speech .on { text-decoration: underline; text-decoration-thickness: .08em; text-underline-offset: .2em; }
     html:not([data-theme="page"]) :is(.strip, .tongues, .install) { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
     html:not([data-theme="page"]) .strip button:hover { background: var(--raised); }
     html:not([data-theme="page"]) .strip button[aria-pressed="true"] { background: #ffe16b; color: #172033; }
